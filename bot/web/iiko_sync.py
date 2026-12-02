@@ -60,8 +60,10 @@ KEY_PASSWORD = "iiko.password_enc"
 KEY_DEPARTMENT = "iiko.department_id"
 KEY_AUTO_SYNC = "iiko.auto_sync"
 KEY_DEPARTMENTS = "iiko.departments_json"
+# Какие должности iiko показывать в матрице сопоставления (JSON-список UUID).
+KEY_MAPPED_ROLES = "iiko.mapped_role_ids"
 SETTING_KEYS = (KEY_SERVER_URL, KEY_LOGIN, KEY_PASSWORD, KEY_DEPARTMENT,
-                KEY_AUTO_SYNC, KEY_DEPARTMENTS)
+                KEY_AUTO_SYNC, KEY_DEPARTMENTS, KEY_MAPPED_ROLES)
 # Ключ флага модуля тот же, что у реестра модулей (`modules._SETTING_PREFIX`).
 MODULE_FLAG_KEY = f"module.{MODULE_CODE}.enabled"
 
@@ -166,7 +168,7 @@ def initialize_schema(engine: Engine) -> None:
         ))
         for key, value in ((KEY_SERVER_URL, ""), (KEY_LOGIN, ""), (KEY_PASSWORD, ""),
                            (KEY_DEPARTMENT, ""), (KEY_AUTO_SYNC, "0"),
-                           (KEY_DEPARTMENTS, "[]")):
+                           (KEY_DEPARTMENTS, "[]"), (KEY_MAPPED_ROLES, "[]")):
             connection.execute(text(
                 "INSERT OR IGNORE INTO web_app_settings (key, value) VALUES (:key, :value)"
             ), {"key": key, "value": value})
@@ -357,6 +359,49 @@ def save_departments_cache(engine: Engine, departments: list[dict[str, Any]]) ->
                 "code": str(item.get("code") or "")}
                for item in departments if item.get("id")]
     save_settings(engine, {KEY_DEPARTMENTS: json.dumps(payload, ensure_ascii=False)})
+
+
+def mapped_role_ids(engine: Engine) -> list[str]:
+    """Должности iiko, выбранные для матрицы сопоставления (порядок сохраняется)."""
+    raw = read_settings(engine).get(KEY_MAPPED_ROLES) or "[]"
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(data, list):
+        return []
+    result: list[str] = []
+    for item in data:
+        value = str(item or "").strip()
+        if value and value not in result:
+            result.append(value)
+    return result
+
+
+def save_mapped_role_ids(engine: Engine, values: Any) -> list[str]:
+    """Валидирует и сохраняет список выбранных должностей iiko (JSON)."""
+    if not isinstance(values, list):
+        raise ValueError("Ожидался список должностей iiko")
+    cleaned: list[str] = []
+    for item in values:
+        if not isinstance(item, str):
+            raise ValueError("Должности iiko должны быть списком UUID")
+        value = item.strip()
+        if value and value not in cleaned:
+            cleaned.append(value)
+    save_settings(engine, {KEY_MAPPED_ROLES: json.dumps(cleaned, ensure_ascii=False)})
+    return cleaned
+
+
+def team_role_ids(engine: Engine) -> list[str]:
+    """Должности iiko, которые реально используются у активных сотрудников."""
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT DISTINCT iiko_role_id FROM users
+            WHERE is_active = 1 AND iiko_role_id IS NOT NULL AND iiko_role_id <> ''
+            ORDER BY iiko_role_id
+        """)).scalars().all()
+    return [str(value) for value in rows if value]
 
 
 # --- журнал синхронизации --------------------------------------------------- #
@@ -678,7 +723,15 @@ def purge_orphan_links(engine: Engine) -> int:
 
 
 def normalize_days(days: list[dict[str, Any]] | list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """Пары `(дата, точка)` без дублей и мусора, в стабильном порядке."""
+    """Пары `(дата, точка)` без дублей и мусора, в стабильном порядке.
+
+    Регистр точки сохраняется как есть: в БД коды точек кириллические и в
+    верхнем регистре (`УЯ`, `ДЕ`), а `=` в SQLite для кириллицы
+    регистрозависимо — приведение к нижнему регистру давало бы 0 смен в день.
+
+    Ограничение `MAX_PUSH_DAYS` считается по **уникальным датам**, а не по
+    парам: при двух точках период не должен укорачиваться вдвое.
+    """
     seen: dict[tuple[str, str], None] = {}
     for item in days or []:
         if isinstance(item, dict):
@@ -691,11 +744,15 @@ def normalize_days(days: list[dict[str, Any]] | list[tuple[str, str]]) -> list[t
             day = _as_date(raw_date).isoformat()
         except (TypeError, ValueError):
             continue
-        point = str(raw_point or "").strip().lower()
+        point = str(raw_point or "").strip()
         if day and point:
             seen[(day, point)] = None
     pairs = sorted(seen)
-    return pairs[:MAX_PUSH_DAYS]
+    dates = sorted({day for day, _ in pairs})
+    if len(dates) > MAX_PUSH_DAYS:
+        allowed = set(dates[:MAX_PUSH_DAYS])
+        pairs = [pair for pair in pairs if pair[0] in allowed]
+    return pairs
 
 
 def _links_for(connection: Any, shift_ids: list[int]) -> dict[int, dict[str, Any]]:
@@ -1199,6 +1256,9 @@ def mapping_view(engine: Engine) -> dict[str, Any]:
             "tariff": float(row["tariff"] or 0), "comment": row["comment"] or "",
         } for row in schedule_types],
         "day_modes": list(DAY_MODES),
+        # Фильтр должностей: что выбрал админ и что реально используется командой.
+        "mapped_role_ids": mapped_role_ids(engine),
+        "team_role_ids": team_role_ids(engine),
     }
 
 
@@ -1302,11 +1362,16 @@ def auto_suggest_mapping(engine: Engine) -> dict[str, Any]:
     if not view["schedule_types"] or not view["roles"]:
         raise ValueError("Сначала обновите справочники iiko")
     hints_by_point = _point_hints(engine)
+    # Фильтр должностей: если админ выбрал конкретные — подбираем только по ним.
+    selected = set(view.get("mapped_role_ids") or [])
+    roles = [role for role in view["roles"] if not selected or role["id"] in selected]
+    if not roles:
+        raise ValueError("Выбранные должности не найдены в справочнике — обновите справочники")
     suggestions: list[dict[str, Any]] = []
     for template in view["templates"]:
         hints = hints_by_point.get(str(template["point"]), [])
         for mode in template["modes"]:
-            for role in view["roles"]:
+            for role in roles:
                 best: dict[str, Any] | None = None
                 best_score = 0
                 for schedule_type in view["schedule_types"]:
@@ -1457,7 +1522,9 @@ def import_history_from_iiko(engine: Engine, date_from: Any, date_to: Any,
                     continue
                 day = start_dt.astimezone(zone).date()
                 key = (day.isoformat(), str(employee["iiko_id"]))
-                if key in existing or key in planned_keys:
+                # При overwrite=True существующая смена не блокирует импорт: она
+                # будет удалена и записана заново в блоке сохранения ниже.
+                if (not overwrite and key in existing) or key in planned_keys:
                     stats["skipped_existing"] += 1
                     continue
                 type_id = str(row.get("scheduleTypeId") or "")
@@ -1586,6 +1653,8 @@ def config_payload() -> dict[str, Any]:
         "schedule_types": schedule_types,
         "summary": sync_summary(engine),
         "unmatched": unmatched_employees(engine),
+        "mapped_role_ids": mapped_role_ids(engine),
+        "team_role_ids": team_role_ids(engine),
         "log": recent_log(engine, 20),
     }
 
@@ -1613,6 +1682,12 @@ async def save_config(request: Request,
         values[KEY_DEPARTMENT] = str(payload.get("department_id") or "").strip()
     if "auto_sync" in payload:
         values[KEY_AUTO_SYNC] = "1" if payload.get("auto_sync") else "0"
+    if "mapped_role_ids" in payload:
+        # Фильтр должностей матрицы: список UUID из кэша `iiko_roles_cache`.
+        try:
+            save_mapped_role_ids(engine, payload.get("mapped_role_ids"))
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
     password = payload.get("password")
     if isinstance(password, str) and password:
         # Пустое поле означает «оставить прежний пароль».

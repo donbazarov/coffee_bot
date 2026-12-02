@@ -3332,6 +3332,14 @@ span.maintenance-qty { display: inline-flex; align-items: center; justify-conten
 .iiko-unmatched summary { cursor: pointer; font-size: 13px; }
 .iiko-unmatched ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
 .iiko-mapping-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.iiko-role-filter { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; }
+.iiko-role-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.iiko-role-head small { color: var(--muted); font-size: 12px; }
+.iiko-role-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.iiko-role-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; cursor: pointer; }
+.iiko-role-chip.is-team { border-color: color-mix(in srgb, #2a9d8f 55%, transparent); }
+.iiko-role-chip input { margin: 0; }
+.iiko-role-filter .template-form-actions { margin-top: 10px; flex-wrap: wrap; }
 .iiko-mapping-group { padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; }
 .iiko-mapping-group header { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
 .iiko-mapping-group header small { color: var(--muted); font-size: 12px; }

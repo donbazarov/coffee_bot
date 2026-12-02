@@ -22,7 +22,7 @@ import sys
 import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -228,6 +228,26 @@ def test_departments_xml_shape():
     client._get_xml = lambda *args, **kwargs: ET.fromstring(legacy)
     assert [item["id"] for item in client.get_departments()] == ["d1"]
     print("  ok: подразделения парсятся из corporateItemDto и фильтруются по type")
+
+
+def test_normalize_days_keeps_point_case():
+    """Кириллические коды точек (`УЯ`, `ДЕ`) не приводятся к нижнему регистру."""
+    assert iiko_sync.normalize_days([("2026-10-23", "УЯ")]) == [("2026-10-23", "УЯ")]
+    assert iiko_sync.normalize_days([{"date": "2026-10-23", "point": "ДЕ"}]) == [
+        ("2026-10-23", "ДЕ")]
+    assert iiko_sync.normalize_days([("2026-10-23", "uya")]) == [("2026-10-23", "uya")]
+    # Лимит считается по уникальным датам: две точки у дня не «съедают» период.
+    start = date(2026, 1, 1)
+    days = []
+    for offset in range(iiko_sync.MAX_PUSH_DAYS + 5):
+        day = (start + timedelta(days=offset)).isoformat()
+        days.extend([(day, "УЯ"), (day, "ДЕ")])
+    pairs = iiko_sync.normalize_days(days)
+    unique_dates = sorted({pair[0] for pair in pairs})
+    assert len(unique_dates) == iiko_sync.MAX_PUSH_DAYS, len(unique_dates)
+    assert len(pairs) == iiko_sync.MAX_PUSH_DAYS * 2, len(pairs)
+    assert {pair[1] for pair in pairs if pair[0] == unique_dates[0]} == {"УЯ", "ДЕ"}
+    print("  ok: регистр точки сохраняется, лимит — по датам, а не по парам")
 
 
 def test_push_protects_foreign_shifts(engine):
@@ -437,6 +457,22 @@ def test_mapping_and_auto_suggest(engine):
     suggestions = iiko_sync.auto_suggest_mapping(engine)["suggestions"]
     assert suggestions, "авто-подбор должен предложить хотя бы одну пару"
     assert all(item["score"] >= 3 for item in suggestions)
+    # Фильтр должностей: подбор только по выбранным, вью отдаёт оба списка.
+    assert iiko_sync.team_role_ids(engine) == ["role-1"]
+    assert iiko_sync.save_mapped_role_ids(engine, ["role-1"]) == ["role-1"]
+    view = iiko_sync.mapping_view(engine)
+    assert view["mapped_role_ids"] == ["role-1"]
+    assert view["team_role_ids"] == ["role-1"]
+    filtered = iiko_sync.auto_suggest_mapping(engine)["suggestions"]
+    assert filtered and all(item["iiko_role_id"] == "role-1" for item in filtered)
+    # Выбранной должности нет в справочнике — понятная ошибка, а не пустой список.
+    iiko_sync.save_mapped_role_ids(engine, ["role-404"])
+    try:
+        iiko_sync.auto_suggest_mapping(engine)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("ожидалась ошибка про отсутствующую должность")
     print("  ok: матрица сохраняется/удаляется, авто-подбор работает")
 
 
@@ -478,6 +514,41 @@ def test_import_dry_run_and_commit(engine):
     print("  ok: импорт считает статистику в dry_run и пишет смены со связью")
 
 
+def test_import_overwrite_replaces_existing(engine):
+    """`overwrite=True` действительно перезаписывает уже существующую смену."""
+    seed(engine)
+    fake = FakeIikoClient({})
+    fake.remote = [{
+        "id": "iiko-over", "employeeId": "emp-1", "scheduleTypeId": "type-pair",
+        "dateFrom": "2026-10-23T07:00:00+03:00", "dateTo": "2026-10-23T16:00:00+03:00",
+    }]
+    kept = iiko_sync.import_history_from_iiko(
+        engine, DAY, DAY, dry_run=False, overwrite=False, client_factory=factory(fake))
+    assert kept["stats"]["created"] == 0, kept["stats"]
+    assert kept["stats"]["skipped_existing"] == 1, kept["stats"]
+    with engine.connect() as connection:
+        source = connection.execute(text("""
+            SELECT source FROM schedule WHERE shift_date = :day AND iiko_id = '101'
+        """), {"day": DAY.isoformat()}).scalar_one()
+    assert source == "manual", "без overwrite существующая смена не меняется"
+
+    replaced = iiko_sync.import_history_from_iiko(
+        engine, DAY, DAY, dry_run=False, overwrite=True, client_factory=factory(fake))
+    assert replaced["stats"]["created"] == 1, replaced["stats"]
+    assert replaced["stats"]["skipped_existing"] == 0, replaced["stats"]
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT shift_id, source FROM schedule WHERE shift_date = :day AND iiko_id = '101'
+        """), {"day": DAY.isoformat()}).mappings().all()
+        link = connection.execute(text("""
+            SELECT iiko_shift_id FROM iiko_shift_links WHERE schedule_id = :id
+        """), {"id": rows[0]["shift_id"]}).mappings().first()
+    assert len(rows) == 1, rows
+    assert rows[0]["source"] == "iiko", rows
+    assert link and link["iiko_shift_id"] == "iiko-over"
+    print("  ok: overwrite=True перезаписывает существующую смену в графике")
+
+
 def main() -> int:
     print("iiko_sync self-test")
     with database() as engine:
@@ -486,6 +557,7 @@ def main() -> int:
     test_shift_window()
     test_accept_header_matches_text_plain()
     test_departments_xml_shape()
+    test_normalize_days_keeps_point_case()
     with database() as engine:
         test_push_protects_foreign_shifts(engine)
     with database() as engine:
@@ -500,6 +572,8 @@ def main() -> int:
         test_mapping_and_auto_suggest(engine)
     with database() as engine:
         test_import_dry_run_and_commit(engine)
+    with database() as engine:
+        test_import_overwrite_replaces_existing(engine)
     print("Все проверки пройдены.")
     return 0
 
