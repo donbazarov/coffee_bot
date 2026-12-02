@@ -698,7 +698,7 @@ body.shift-dragging .matrix-cell { cursor: grabbing; }
 .setting-row > input:focus-visible, .setting-row > select:focus-visible { border-color: var(--accent-line); }
 /* Формы со строками-настройками идут без внешнего gap: ритм задают сами строки. */
 .template-form:has(.setting-row) { gap: 0; }
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   .setting-row { flex-wrap: wrap; }
   .setting-row > input, .setting-row > select { width: 100%; max-width: none; }
 }
@@ -755,7 +755,7 @@ body.shift-dragging .matrix-cell { cursor: grabbing; }
 .template-form { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .template-form .time-fields { max-width: 320px; }
 .template-form .point-picker { margin: 0; }
-.template-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.template-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .template-form-error { color: var(--warn); font-size: 11px; }
 #stories-settings-form input[name="carousel_width"]:disabled { opacity: .45; cursor: not-allowed; }
 

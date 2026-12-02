@@ -73,6 +73,9 @@ LOG_KEEP = 200
 IMPORT_CHUNK_DAYS = 31
 MAX_IMPORT_DAYS = 1095
 MAX_PUSH_DAYS = 62
+# История для определения должности типа смены: окно чтения и порог доминирования.
+ROLE_HISTORY_DAYS = 90
+ROLE_DOMINANT_SHARE = 0.8
 
 _DDL_ROLES = """
 CREATE TABLE IF NOT EXISTS iiko_roles_cache (
@@ -92,6 +95,7 @@ CREATE TABLE IF NOT EXISTS iiko_schedule_types_cache (
     length_minutes INTEGER,
     tariff REAL,
     comment TEXT,
+    role_id TEXT,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 )
 """
@@ -155,6 +159,10 @@ def initialize_schema(engine: Engine) -> None:
             })
         for ddl in (_DDL_ROLES, _DDL_SCHEDULE_TYPES, _DDL_MAPPING, _DDL_LINKS, _DDL_LOG):
             connection.execute(text(ddl))
+        if engine.dialect.name == "sqlite":
+            # Справочник типов смен: должность из истории расписания (sync_dictionaries).
+            # Колонку досеиваем после CREATE TABLE — база живёт между релизами.
+            _ensure_columns(connection, "iiko_schedule_types_cache", {"role_id": "TEXT"})
         connection.execute(text(
             "CREATE INDEX IF NOT EXISTS idx_iiko_mapping_template "
             "ON iiko_shift_mapping (template_id, day_mode)"
@@ -574,14 +582,17 @@ def _mapping_map(connection: Any) -> dict[tuple[int, str, str], str]:
 
 def _schedule_types(connection: Any) -> dict[str, dict[str, Any]]:
     rows = connection.execute(text("""
-        SELECT id, code, name, start_time, length_minutes, tariff, comment
-        FROM iiko_schedule_types_cache
+        SELECT t.id, t.code, t.name, t.start_time, t.length_minutes, t.tariff,
+               t.comment, t.role_id, r.name AS role_name
+        FROM iiko_schedule_types_cache AS t
+        LEFT JOIN iiko_roles_cache AS r ON r.id = t.role_id
     """)).mappings().all()
     return {str(row["id"]): {
         "id": str(row["id"]), "code": row["code"] or "", "name": row["name"] or "",
         "start_time": _hhmm(row["start_time"]),
         "length_minutes": int(row["length_minutes"] or 0),
         "tariff": float(row["tariff"] or 0), "comment": row["comment"] or "",
+        "role_id": str(row["role_id"] or ""), "role_name": row["role_name"] or "",
     } for row in rows}
 
 
@@ -1109,6 +1120,41 @@ def require_connection(engine: Engine) -> dict[str, str]:
     return settings
 
 
+def _collect_schedule_roles(client: Any,
+                            days: int = ROLE_HISTORY_DAYS) -> dict[str, dict[str, int]]:
+    """Частотная карта `scheduleTypeId → {roleId: N}` за последние `days` дней.
+
+    В справочнике `/api/employees/schedule/types` iiko не связывает тип смены с
+    должностью, но у каждой смены расписания есть и `scheduleTypeId`, и `roleId`.
+    Историю читаем чанками по `IMPORT_CHUNK_DAYS` — большие периоды iiko отдаёт
+    с таймаутом.
+    """
+    today = date.today()
+    start = today - timedelta(days=days)
+    counts: dict[str, dict[str, int]] = {}
+    chunk_start = start
+    while chunk_start <= today:
+        chunk_end = min(chunk_start + timedelta(days=IMPORT_CHUNK_DAYS - 1), today)
+        for row in client.get_schedule(chunk_start, chunk_end):
+            type_id = str(row.get("scheduleTypeId") or "")
+            role_id = str(row.get("roleId") or "")
+            if not type_id or not role_id:
+                continue
+            bucket = counts.setdefault(type_id, {})
+            bucket[role_id] = bucket.get(role_id, 0) + 1
+        chunk_start = chunk_end + timedelta(days=1)
+    return counts
+
+
+def _dominant_role(counts: dict[str, int]) -> str | None:
+    """Основная должность типа смены: самый частый `roleId`, если доля ≥ порога."""
+    total = sum(counts.values())
+    if not total:
+        return None
+    role_id, hits = max(counts.items(), key=lambda item: item[1])
+    return role_id if hits / total >= ROLE_DOMINANT_SHARE else None
+
+
 def sync_dictionaries(engine: Engine,
                       client_factory: Callable[[dict[str, str]], Any] = client_for
                       ) -> dict[str, Any]:
@@ -1124,7 +1170,18 @@ def sync_dictionaries(engine: Engine,
         roles = client.get_roles()
         schedule_types = client.get_schedule_types()
         employees = client.get_employees()
+        # Должность типа смены справочник `/schedule/types` не отдаёт, но она есть
+        # у каждой смены в истории: по ней и определяем основную должность.
+        try:
+            role_counts = _collect_schedule_roles(client)
+            history_ok = True
+        except Exception:  # noqa: BLE001 — сбой истории не должен ронять справочники
+            logger.warning("iiko: история расписания не прочитана — role_id не обновляем",
+                           exc_info=True)
+            role_counts, history_ok = {}, False
 
+    role_for_type = ({type_id: _dominant_role(counts)
+                      for type_id, counts in role_counts.items()} if history_ok else {})
     save_departments_cache(engine, departments)
     roles_by_id = {str(role["id"]): role for role in roles}
     matched: list[dict[str, Any]] = []
@@ -1160,6 +1217,14 @@ def sync_dictionaries(engine: Engine,
                    "comment": schedule_type.get("comment") or ""})
         _drop_missing(connection, "iiko_schedule_types_cache",
                       [str(item["id"]) for item in schedule_types])
+        # Должность типа пишем отдельным UPDATE: при сбое истории (history_ok=False)
+        # существующие значения сохраняются — upsert выше колонку role_id не трогает.
+        if history_ok:
+            for schedule_type in schedule_types:
+                type_id = str(schedule_type["id"])
+                connection.execute(text(
+                    "UPDATE iiko_schedule_types_cache SET role_id = :role_id WHERE id = :id"
+                ), {"role_id": role_for_type.get(type_id), "id": type_id})
 
         by_card = {str(employee.get("cardNumber") or "").strip(): employee
                    for employee in employees
@@ -1227,8 +1292,11 @@ def mapping_view(engine: Engine) -> dict[str, Any]:
             SELECT id, code, name FROM iiko_roles_cache ORDER BY name COLLATE NOCASE
         """)).mappings().all()
         schedule_types = connection.execute(text("""
-            SELECT id, code, name, start_time, length_minutes, tariff, comment
-            FROM iiko_schedule_types_cache ORDER BY name COLLATE NOCASE
+            SELECT t.id, t.code, t.name, t.start_time, t.length_minutes, t.tariff,
+                   t.comment, t.role_id, r.name AS role_name
+            FROM iiko_schedule_types_cache AS t
+            LEFT JOIN iiko_roles_cache AS r ON r.id = t.role_id
+            ORDER BY t.name COLLATE NOCASE
         """)).mappings().all()
     view_templates = []
     for row in templates:
@@ -1254,6 +1322,7 @@ def mapping_view(engine: Engine) -> dict[str, Any]:
             "start_time": _hhmm(row["start_time"]),
             "length_minutes": int(row["length_minutes"] or 0),
             "tariff": float(row["tariff"] or 0), "comment": row["comment"] or "",
+            "role_id": str(row["role_id"] or ""), "role_name": row["role_name"] or "",
         } for row in schedule_types],
         "day_modes": list(DAY_MODES),
         # Фильтр должностей: что выбрал админ и что реально используется командой.
@@ -1330,6 +1399,8 @@ _LEADING_UNDERSCORES = re.compile(r"^[_\s]+")
 _TRAINEE_TYPE_START = re.compile(r"^_?\s*ст\b")
 # Маркеры пересменов: такие типы не должны доставаться обычной смене.
 _OVERLAP_MARKERS = ("утр/пер", "пересмен")
+# Тип смены исторически закреплён за должностью (`role_id`) — приоритет над словами.
+_ROLE_ID_BONUS = 20
 
 
 def _normalize_text(value: Any) -> str:
@@ -1387,9 +1458,15 @@ def _schedule_type_score(schedule_type: dict[str, Any], template: dict[str, Any]
     category = _role_category(role)
     trainee_type = _is_trainee_type(type_text)
     chef_type = _is_chef_type(type_text)
-    if trainee_type and category != "trainee":
+    # Должность типа смены из истории авторитетнее слов: чужой роли тип не
+    # подходит вовсе, «своей» — получает приоритет (бонус в оценке ниже).
+    type_role = str(schedule_type.get("role_id") or "")
+    role_id_match = bool(type_role) and type_role == str(role.get("id"))
+    if type_role and not role_id_match:
         return 0
-    if chef_type and category != "chef":
+    if not type_role and trainee_type and category != "trainee":
+        return 0
+    if not type_role and chef_type and category != "chef":
         return 0
     meeting_template = "собр" in template_text
     if meeting_template != ("собр" in type_text):
@@ -1413,6 +1490,9 @@ def _schedule_type_score(schedule_type: dict[str, Any], template: dict[str, Any]
         score += 1
     if category == "trainee" and trainee_type:
         score += 3
+    if role_id_match:
+        # Тип исторически закреплён за этой должностью — перебиваем эвристики.
+        score += _ROLE_ID_BONUS
     if category == "chef" and chef_type:
         score += 3
     pair_marker = "2/2" in haystack or "2х2" in haystack
@@ -1726,9 +1806,13 @@ def config_payload() -> dict[str, Any]:
             "start_time": _hhmm(row["start_time"]),
             "length_minutes": int(row["length_minutes"] or 0),
             "comment": row["comment"] or "",
+            "role_id": str(row["role_id"] or ""), "role_name": row["role_name"] or "",
         } for row in connection.execute(text("""
-            SELECT id, code, name, start_time, length_minutes, comment
-            FROM iiko_schedule_types_cache ORDER BY name COLLATE NOCASE
+            SELECT t.id, t.code, t.name, t.start_time, t.length_minutes, t.comment,
+                   t.role_id, r.name AS role_name
+            FROM iiko_schedule_types_cache AS t
+            LEFT JOIN iiko_roles_cache AS r ON r.id = t.role_id
+            ORDER BY t.name COLLATE NOCASE
         """)).mappings().all()]
     return {
         "enabled": is_enabled(engine),

@@ -48,6 +48,7 @@
     const parts = [];
     if (type.code) parts.push(type.code);
     if (type.start_time) parts.push(type.start_time);
+    if (type.role_name) parts.push(type.role_name);
     if (type.comment) parts.push(type.comment);
     if (!parts.length) parts.push(type.name || type.id);
     return parts.join(' · ');
@@ -161,14 +162,35 @@
     }
   }
 
-  function mappingOptions(view, selected) {
+  function typeOption(type, selected) {
+    const chosen = String(type.id) === String(selected) ? ' selected' : '';
+    return '<option value="' + escapeHtml(type.id) + '"' + chosen + '>' +
+      escapeHtml(typeLabel(type)) + '</option>';
+  }
+
+  /* Типы смен этой должности и «свободные» (role_id пуст) — наверх, типы других
+   * должностей — ниже: одинаковые названия смен иначе неразличимы (их различает
+   * только роль в подписи). */
+  function mappingOptions(view, selected, roleId) {
     const head = '<option value="">— не отправлять —</option>';
-    const items = view.schedule_types.map(function (type) {
-      const chosen = String(type.id) === String(selected) ? ' selected' : '';
-      return '<option value="' + escapeHtml(type.id) + '"' + chosen + '>' +
-        escapeHtml(typeLabel(type)) + '</option>';
+    const fit = [];
+    const rest = [];
+    view.schedule_types.forEach(function (type) {
+      if (!type.role_id || String(type.role_id) === String(roleId)) fit.push(type);
+      else rest.push(type);
     });
-    return head + items.join('');
+    let html = head;
+    if (fit.length) {
+      html += '<optgroup label="Подходят для этой должности">' +
+        fit.map(function (type) { return typeOption(type, selected); }).join('') +
+        '</optgroup>';
+    }
+    if (rest.length) {
+      html += '<optgroup label="Другие должности">' +
+        rest.map(function (type) { return typeOption(type, selected); }).join('') +
+        '</optgroup>';
+    }
+    return html;
   }
 
   function roleFilterIds(view) {
@@ -352,7 +374,7 @@
             escapeHtml(role.name || role.code || role.id) + '</small></span>' +
             '<select class="iiko-mapping-select" data-template-id="' + template.id +
             '" data-day-mode="' + escapeHtml(mode) + '" data-role-id="' +
-            escapeHtml(role.id) + '">' + mappingOptions(view, current[key] || '') +
+            escapeHtml(role.id) + '">' + mappingOptions(view, current[key] || '', role.id) +
             '</select></label>');
         });
       });

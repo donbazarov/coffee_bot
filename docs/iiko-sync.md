@@ -98,7 +98,7 @@ with IikoServerClient(server_url, login, password) as client:
 | Таблица | Содержимое |
 | --- | --- |
 | `iiko_roles_cache` | `id, code, name, updated_at` — должности iiko |
-| `iiko_schedule_types_cache` | `id, code, name, start_time, length_minutes, tariff, comment, updated_at` — типы смен iiko |
+| `iiko_schedule_types_cache` | `id, code, name, start_time, length_minutes, tariff, comment, role_id, updated_at` — типы смен iiko; `role_id` — основная должность по истории (раздел 4) |
 | `iiko_shift_mapping` | матрица: `template_id → web_shift_templates`, `day_mode` (`any`/`pair`/`solo`), `iiko_role_id`, `iiko_schedule_type_id`; `UNIQUE(template_id, day_mode, iiko_role_id)` |
 | `iiko_shift_links` | связь смены графика с iiko: `schedule_id` (PK, FK на `schedule` с `ON DELETE CASCADE`), `iiko_shift_id` (UNIQUE), `iiko_schedule_type_id`, `sync_status` (`synced`/`pending`/`error`/`skipped`), `last_error`, `synced_at`, `updated_at` |
 | `iiko_sync_log` | журнал: `direction` (`push`/`pull`/`dict`), `action`, `status` (`ok`/`error`/`partial`), `details`, `created_at`; хранится 200 последних записей |
@@ -133,6 +133,22 @@ with IikoServerClient(server_url, login, password) as client:
 прежний».
 
 ## 4. Логика сопоставления
+
+### Должность типа смены (`role_id`) из истории
+
+Справочник `/api/employees/schedule/types` не связывает тип смены с должностью,
+но у каждой смены в `/api/employees/schedule` есть и `scheduleTypeId`, и `roleId`.
+Поэтому при **обновлении справочников** модуль читает расписание за последние
+`ROLE_HISTORY_DAYS` (90) дней чанками по `IMPORT_CHUNK_DAYS` (31 день) и строит
+частотную карту `scheduleTypeId → {roleId: N}`. Основной должностью типа
+становится самый частый `roleId`, если его доля ≥ `ROLE_DOMINANT_SHARE` (80%);
+иначе `role_id` остаётся пустым. Если запрос истории временно упал, справочники
+сохраняются как обычно, а `role_id` не трогается (в журнал уходит предупреждение).
+
+В авто-подборе `role_id` приоритетнее слов: тип с чужой должностью паре не
+подходит вовсе (`score = 0`), тип со своей должностью получает бонус. Типы без
+`role_id` (новые, ещё не встречавшиеся в графике) сопоставляются эвристикой по
+названию и тарифу, как раньше.
 
 ### Почему время берётся из типа смены iiko
 
@@ -242,6 +258,8 @@ dateTo   = dateFrom + scheduleType.lengthMinutes
    режиму, `ВЫХ`-типы — только шаблонам выходных.
    Для утренних и вечерних шаблонов строки идут двумя режимами (`2/2` и
    `Одиночная`), для пересменов — режим «Любой».
+   В подписи каждого типа показана его должность; типы, закреплённые за выбранной
+   должностью (или ещё не использованные), стоят сверху, остальные — ниже.
 7. **(Опционально) Импорт истории.** Блок «iiko → Crew Desk»: период,
    «Не перезаписывать существующие смены» включён по умолчанию, сначала
    «Предпросмотр», затем «Импортировать историю». Снятая галочка

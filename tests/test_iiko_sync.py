@@ -12,7 +12,10 @@
 5. полная автономность: при выключенном модуле/автосинке нет ни одного вызова;
 6. идемпотентность схемы, сохранение матрицы и импорт истории в режиме `dry_run`;
 7. изоляция спец-должностей в авто-подборе: стажёрские и `ШЕФ`-типы смен не
-   достаются обычным бариста, `ВЫХ`/`СОБР`/`УТР/ПЕР` подбираются по маркерам.
+   достаются обычным бариста, `ВЫХ`/`СОБР`/`УТР/ПЕР` подбираются по маркерам;
+8. `role_id` типа смены из истории (`iiko_schedule_types_cache.role_id`) имеет
+   приоритет в авто-подборе: типы с одинаковыми полями, но разными `role_id`,
+   расходятся строго по своим должностям.
 """
 
 from __future__ import annotations
@@ -42,7 +45,7 @@ from bot.web import iiko_client, iiko_sync, work_points  # noqa: E402
 
 # Ключ шифрования — только для теста: в проде он берётся из ENCRYPTION_KEY или
 # из файла в томе data/ (см. docs/iiko-sync.md).
-os.environ.setdefault("ENCRYPTION_KEY", "3fC0dP0m1Vn7sJ0n9p2b4q6t8w1y3z5A7c9e1g3i5k=")
+os.environ.setdefault("ENCRYPTION_KEY", "St0wfNZ6vgoX8WjYyK9PXRRq4Gk6xZazmG85Z4EbyUw=")
 os.environ.setdefault("WEB_TIMEZONE", "Europe/Moscow")
 
 DAY = date(2026, 10, 23)
@@ -433,12 +436,15 @@ def test_schema_idempotent(engine):
         tables = {row[0] for row in
                   connection.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='table'")}
         columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(users)")}
+        type_columns = {row[1] for row in
+                        connection.exec_driver_sql("PRAGMA table_info(iiko_schedule_types_cache)")}
         keys = connection.execute(text(
             "SELECT COUNT(*) FROM web_app_settings WHERE key LIKE 'iiko.%'")).scalar_one()
     for table in ("iiko_roles_cache", "iiko_schedule_types_cache", "iiko_shift_mapping",
                   "iiko_shift_links", "iiko_sync_log"):
         assert table in tables, table
     assert {"iiko_uuid", "iiko_role_id", "iiko_role_name"} <= columns
+    assert "role_id" in type_columns
     assert int(keys) == len(iiko_sync.SETTING_KEYS), keys
     print("  ok: схема идемпотентна, ключи настроек не дублируются")
 
@@ -564,6 +570,32 @@ def test_auto_suggest_isolates_special_roles(engine):
     print("  ok: авто-подбор изолирует стажёрские и шефские должности")
 
 
+def test_auto_suggest_uses_type_role_id(engine):
+    """Одинаковые типы смен с разными `role_id` расходятся по своим должностям."""
+    seed(engine)
+    with engine.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO iiko_roles_cache (id, code, name)
+            VALUES ('role-a', 'A', '_Бариста < 2'), ('role-b', 'B', '_Бариста 2+')
+        """))
+        connection.execute(text("""
+            INSERT INTO iiko_schedule_types_cache (
+                id, code, name, start_time, length_minutes, tariff, comment, role_id
+            ) VALUES
+                ('type-a', 'БАР', 'Бариста 2/2', '07:00', 540, 1.0, '', 'role-a'),
+                ('type-b', 'БАР', 'Бариста 2/2', '07:00', 540, 1.0, '', 'role-b')
+        """))
+    used: dict[str, set[str]] = {}
+    for item in iiko_sync.auto_suggest_mapping(engine)["suggestions"]:
+        used.setdefault(item["iiko_role_id"], set()).add(item["iiko_schedule_type_id"])
+    # Поля типов совпадают дословно — разводит их только role_id из истории.
+    assert "type-a" in used.get("role-a", set()), used.get("role-a")
+    assert "type-b" not in used.get("role-a", set()), used.get("role-a")
+    assert "type-b" in used.get("role-b", set()), used.get("role-b")
+    assert "type-a" not in used.get("role-b", set()), used.get("role-b")
+    print("  ok: role_id из истории разносит одинаковые типы смен по должностям")
+
+
 def test_import_dry_run_and_commit(engine):
     seed(engine)
     fake = FakeIikoClient({})
@@ -661,6 +693,8 @@ def main() -> int:
         test_mapping_and_auto_suggest(engine)
     with database() as engine:
         test_auto_suggest_isolates_special_roles(engine)
+    with database() as engine:
+        test_auto_suggest_uses_type_role_id(engine)
     with database() as engine:
         test_import_dry_run_and_commit(engine)
     with database() as engine:
