@@ -31,6 +31,11 @@ from typing import Any
 DEFAULT_TIMEOUT = 20
 # Ограничение текста ошибки: ответ iiko иногда содержит целую HTML-страницу.
 MAX_ERROR_TEXT = 500
+# Согласование формата. iikoServer строго проверяет `Accept` не на всех путях:
+# `/api/auth` и `/api/logout` отдают text/plain и на `Accept: application/xml`
+# отвечают 406 Not Acceptable. `*/*` принимает любой ответ, а XML-эндпоинты
+# всё равно возвращают XML — разбор ниже на заголовок не завязан.
+_ACCEPT = "*/*"
 
 
 class IikoApiError(RuntimeError):
@@ -247,7 +252,7 @@ class IikoServerClient:
                                         if value is not None})
         if query:
             url = f"{url}?{query}"
-        headers = {"Accept": "application/xml"}
+        headers = {"Accept": _ACCEPT}
         if data is not None:
             headers["Content-Type"] = "application/xml; charset=utf-8"
         request = urllib.request.Request(url, data=data, headers=headers,

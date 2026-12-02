@@ -64,6 +64,9 @@ with IikoServerClient(server_url, login, password) as client:
 
 * `GET /api/auth?login=…&pass=<sha1_hex(пароль)>` — сам пароль по сети не ходит;
 * все остальные запросы — с `?key=<токен>`;
+* заголовок `Accept: */*`: `/api/auth` и `/api/logout` отдают `text/plain` и на
+  `Accept: application/xml` отвечают `406 Not Acceptable`, поэтому формат не
+  ограничивается (XML-эндпоинты всё равно возвращают XML);
 * ответы — XML (разбираются `xml.etree.ElementTree`);
 * запись расписания — `POST` с `Content-Type: application/xml; charset=utf-8`
   и телом `<schedule>…</schedule>`;

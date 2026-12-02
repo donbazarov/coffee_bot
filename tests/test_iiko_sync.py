@@ -16,9 +16,11 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import sys
 import tempfile
+import urllib.request
 from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -33,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-from bot.web import iiko_sync, work_points  # noqa: E402
+from bot.web import iiko_client, iiko_sync, work_points  # noqa: E402
 
 # Ключ шифрования — только для теста: в проде он берётся из ENCRYPTION_KEY или
 # из файла в томе data/ (см. docs/iiko-sync.md).
@@ -164,6 +166,45 @@ def test_shift_window():
     assert start == "2026-10-23T07:00:00+03:00", start
     assert end == "2026-10-23T16:00:00+03:00", end
     print("  ok: dateFrom/dateTo считаются из типа смены iiko")
+
+
+def test_accept_header_matches_text_plain():
+    """`/api/auth` отдаёт text/plain: `Accept: application/xml` приводит к 406."""
+    seen: list[str] = []
+
+    class DummyResponse:
+        def __init__(self, body: bytes) -> None:
+            self._body = body
+
+        def read(self) -> bytes:
+            return self._body
+
+        def __enter__(self) -> "DummyResponse":
+            return self
+
+        def __exit__(self, *info) -> bool:
+            return False
+
+    def fake_urlopen(request, timeout=None):
+        seen.append(request.get_header("Accept") or request.headers.get("Accept") or "")
+        if request.full_url.endswith("/api/auth?login=crewdesk&pass="
+                                     + hashlib.sha1(b"pw").hexdigest()):
+            return DummyResponse(b"token-123")
+        return DummyResponse(b"<roles/>")
+
+    original = urllib.request.urlopen
+    urllib.request.urlopen = fake_urlopen
+    try:
+        with iiko_client.IikoServerClient("https://iiko.example/resto",
+                                          "crewdesk", "pw") as client:
+            assert client.token == "token-123"
+            client._get_xml("/api/employees/roles")
+    finally:
+        urllib.request.urlopen = original
+    assert seen and all(value == "*/*" for value in seen), seen
+    # auth → роли → logout: все три запроса с одним и тем же Accept.
+    assert len(seen) == 3, seen
+    print("  ok: Accept = '*/*' — text/plain от /api/auth не даёт 406")
 
 
 def test_push_protects_foreign_shifts(engine):
@@ -420,6 +461,7 @@ def main() -> int:
         test_password_encryption(engine)
     test_day_mode_and_fallback()
     test_shift_window()
+    test_accept_header_matches_text_plain()
     with database() as engine:
         test_push_protects_foreign_shifts(engine)
     with database() as engine:
