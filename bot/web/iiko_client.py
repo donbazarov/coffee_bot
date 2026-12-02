@@ -171,7 +171,11 @@ class IikoServerClient:
         ]
 
     def get_schedule(self, date_from: date, date_to: date) -> list[dict[str, Any]]:
-        """Смены за период `[date_from, date_to]` включительно."""
+        """Смены за период `[date_from, date_to)`: `to` — до 00:00 этой даты.
+
+        За один день `(day, day)` iikoServer отдаёт пустой список, поэтому
+        запрашивайте `(day, day + timedelta(days=1))` (см. `iiko_sync.sync_day`).
+        """
         root = self._get_xml("/api/employees/schedule",
                              {"from": date_from.isoformat(), "to": date_to.isoformat()})
         return [

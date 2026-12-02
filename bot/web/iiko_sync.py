@@ -918,12 +918,21 @@ def sync_day(engine: Engine, client: Any, plan: dict[str, Any], department_id: s
     праздники, именные) с незнакомым типом не трогаются никогда.
     """
     day = date.fromisoformat(plan["date"])
+    zone = app_timezone()
     counters = {"created": 0, "updated": 0, "unchanged": 0, "deleted": 0,
                 "protected": 0, "errors": 0}
+    # iikoServer трактует `to` как полуинтервал [from, to) — до 00:00 даты `to`,
+    # поэтому запрос за один день `(day, day)` всегда пуст. Читаем день+1 и
+    # оставляем только смены, чья локальная дата `dateFrom` строго равна дню,
+    # чтобы смены следующего дня не попали в `remote`, даже если сервер отдаст
+    # `to` включительно.
     remote: dict[str, dict[str, Any]] = {}
-    for row in client.get_schedule(day, day):
+    for row in client.get_schedule(day, day + timedelta(days=1)):
         if department_id and row.get("departmentId") \
                 and str(row["departmentId"]) != department_id:
+            continue
+        start_dt = _parse_iso(row.get("dateFrom"))
+        if start_dt is None or start_dt.astimezone(zone).date() != day:
             continue
         if row.get("id"):
             remote[str(row["id"])] = row
@@ -1057,11 +1066,15 @@ def push_days(engine: Engine, days: list[dict[str, Any]] | list[tuple[str, str]]
     if totals["errors"]:
         status = "partial" if (totals["created"] or totals["updated"]
                                or totals["unchanged"] or totals["deleted"]) else "error"
+    # `days` — число уникальных дат (30 дней × 2 точки = 30, а не 60); пары —
+    # отдельным полем, чтобы не пугать при проверке предпросмотра.
+    day_count = len({day for day, _ in pairs})
     log_entry(engine, "push",
-              ("preview" if dry_run else "sync") + f" · дней: {len(pairs)}",
-              status, {**totals, "days": len(pairs), "dry_run": dry_run})
-    return {"dry_run": dry_run, "days": len(pairs), "totals": totals,
-            "results": days_result}
+              ("preview" if dry_run else "sync") + f" · дней: {day_count}",
+              status, {**totals, "days": day_count, "pairs": len(pairs),
+                       "dry_run": dry_run})
+    return {"dry_run": dry_run, "days": day_count, "pairs": len(pairs),
+            "totals": totals, "results": days_result}
 
 
 def error_days(engine: Engine) -> list[tuple[str, str]]:
@@ -1754,17 +1767,22 @@ def import_history_from_iiko(engine: Engine, date_from: Any, date_to: Any,
         chunk_start = start
         while chunk_start <= end:
             chunk_end = min(chunk_start + timedelta(days=IMPORT_CHUNK_DAYS - 1), end)
-            for row in client.get_schedule(chunk_start, chunk_end):
-                stats["found"] += 1
-                employee = users_by_uuid.get(str(row.get("employeeId") or ""))
-                if employee is None:
-                    stats["skipped_unknown_employee"] += 1
-                    continue
+            # `to` у iikoServer — полуинтервал [from, to): читаем ещё день, иначе
+            # теряется последний день каждого чанка. Локальная дата `dateFrom`
+            # обязательно проверяется — смены вне [start, end] в диапазон не попадут.
+            for row in client.get_schedule(chunk_start, chunk_end + timedelta(days=1)):
                 start_dt = _parse_iso(row.get("dateFrom"))
                 if start_dt is None:
                     stats["errors"] += 1
                     continue
                 day = start_dt.astimezone(zone).date()
+                if day < start or day > end:
+                    continue
+                stats["found"] += 1
+                employee = users_by_uuid.get(str(row.get("employeeId") or ""))
+                if employee is None:
+                    stats["skipped_unknown_employee"] += 1
+                    continue
                 key = (day.isoformat(), str(employee["iiko_id"]))
                 # При overwrite=True существующая смена не блокирует импорт: она
                 # будет удалена и записана заново в блоке сохранения ниже.

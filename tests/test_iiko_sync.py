@@ -111,6 +111,9 @@ class FakeIikoClient:
         self.updated: list[dict] = []
         self.deleted: list[str] = []
         self.calls = 0
+        # Параметры каждого вызова get_schedule — чтобы тест ловил откат к
+        # `(day, day)`, на котором iikoServer отдаёт пустой список.
+        self.schedule_calls: list[tuple] = []
 
     def __enter__(self):
         return self
@@ -127,8 +130,24 @@ class FakeIikoClient:
         return list(self.employees)
 
     def get_schedule(self, date_from, date_to):
+        """Как iikoServer: период — полуинтервал `[date_from, date_to)`.
+
+        Смена попадает в ответ, только если её локальная дата `dateFrom` лежит
+        в полуинтервале; при `date_from == date_to` список всегда пуст. Именно
+        поэтому `sync_day` обязан запрашивать `(day, day + 1 день)`.
+        """
         self.calls += 1
-        return list(self.remote)
+        self.schedule_calls.append((date_from, date_to))
+        zone = iiko_sync.app_timezone()
+        result = []
+        for row in self.remote:
+            start_dt = iiko_sync._parse_iso(row.get("dateFrom"))
+            if start_dt is None:
+                continue
+            day = start_dt.astimezone(zone).date()
+            if date_from <= day < date_to:
+                result.append(row)
+        return result
 
     def create_shift(self, employee_id, role_id, department_id, schedule_type_id,
                      schedule_type_code, date_from_iso, date_to_iso, non_paid_minutes=0):
@@ -279,16 +298,20 @@ def test_push_protects_foreign_shifts(engine):
         {"id": "iiko-genka", "employeeId": "emp-1", "scheduleTypeId": "type-genka",
          "dateFrom": "2026-10-23T18:00:00+03:00", "dateTo": "2026-10-23T21:00:00+03:00"},
         {"id": "iiko-emp2", "employeeId": "emp-2", "scheduleTypeId": "type-pair",
-         "dateFrom": "2026-10-22T07:00:00+03:00", "dateTo": "2026-10-22T16:00:00+03:00"},
+         "dateFrom": "2026-10-23T07:00:00+03:00", "dateTo": "2026-10-23T16:00:00+03:00"},
         {"id": "iiko-emp3", "employeeId": "emp-3", "scheduleTypeId": "type-genka",
-         "dateFrom": "2026-10-22T09:00:00+03:00", "dateTo": "2026-10-22T12:00:00+03:00"},
+         "dateFrom": "2026-10-23T09:00:00+03:00", "dateTo": "2026-10-23T12:00:00+03:00"},
     ]
     result = iiko_sync.push_days(engine, [(DAY.isoformat(), POINT)],
                                  client_factory=factory(fake))
+    # За день запрашиваем день+1: iikoServer трактует `to` как полуинтервал,
+    # при `(day, day)` ответ был бы пуст и смены создались бы заново.
+    assert fake.schedule_calls == [(DAY, DAY + timedelta(days=1))], fake.schedule_calls
     assert not fake.created, "смена уже есть в iiko того же типа — создавать дубль нельзя"
     assert fake.deleted == ["iiko-emp2"], fake.deleted
     assert "iiko-genka" not in fake.deleted
     assert "iiko-emp3" not in fake.deleted
+    assert result["totals"]["unchanged"] == 1, result["totals"]
     assert result["totals"]["deleted"] == 1
     assert result["totals"]["protected"] == 1, result["totals"]
     with engine.connect() as connection:
@@ -356,6 +379,19 @@ def test_orphan_links_purged_before_adoption(engine):
     assert len(link) == 1 and link[0]["schedule_id"] == 5, link
     assert link[0]["iiko_shift_id"] == "iiko-created"
     print("  ok: «сиротские» связи чистятся, смена iiko переиспользуется")
+
+
+def test_push_days_counts_unique_dates(engine):
+    """`days` — число уникальных дат, а не пар `(дата, точка)`."""
+    seed(engine)
+    fake = FakeIikoClient({})
+    fake.remote = []
+    result = iiko_sync.push_days(
+        engine, [(DAY.isoformat(), "uya"), (DAY.isoformat(), "de")],
+        dry_run=True, client_factory=factory(fake))
+    assert result["days"] == 1, result["days"]
+    assert result["pairs"] == 2, result
+    print("  ok: days считается по уникальным датам, пары — отдельным полем")
 
 
 def seed(engine):
@@ -767,6 +803,8 @@ def main() -> int:
         test_push_create_uses_type_window(engine)
     with database() as engine:
         test_orphan_links_purged_before_adoption(engine)
+    with database() as engine:
+        test_push_days_counts_unique_dates(engine)
     with database() as engine:
         test_disabled_module_makes_no_calls(engine)
     with database() as engine:
