@@ -176,35 +176,41 @@
     return ids.filter(function (id) { return Boolean(id); });
   }
 
-  /* Чипы должностей: какие должности iiko показывать в матрице сопоставления. */
-  function renderRoleFilter(view) {
-    const box = byId('iiko-role-filter');
-    const chips = byId('iiko-role-chips');
-    if (!box || !chips) return;
+  /* Панель «Должности для синхронизации»: чекбоксы справочника iiko.
+   * Отмеченные должности сразу попадают в матрицу ниже и сохраняются в
+   * `iiko.mapped_role_ids` — отдельной кнопки сохранения нет. */
+  function renderRolePanel(view) {
+    const grid = byId('iiko-role-grid');
+    if (!grid) return;
     const roles = view.roles || [];
-    if (!roles.length) {
-      box.hidden = true;
-      chips.innerHTML = '';
-      return;
-    }
-    box.hidden = false;
     const selected = roleFilterIds(view);
     const team = view.team_role_ids || [];
-    chips.innerHTML = roles.map(function (role) {
-      const checked = selected.length === 0 || selected.indexOf(role.id) !== -1;
+    grid.hidden = !roles.length;
+    grid.innerHTML = roles.map(function (role) {
+      const checked = selected.indexOf(role.id) !== -1;
       const isTeam = team.indexOf(role.id) !== -1;
-      return '<label class="iiko-role-chip' + (isTeam ? ' is-team' : '') + '"' +
+      return '<label class="iiko-role-option' + (isTeam ? ' is-team' : '') + '"' +
         (isTeam ? ' title="Должность используется сотрудниками команды"' : '') + '>' +
         '<input type="checkbox" data-iiko-role="' + escapeHtml(role.id) + '"' +
         (checked ? ' checked' : '') + '><span>' +
         escapeHtml(role.name || role.code || role.id) + '</span></label>';
     }).join('');
-    const hint = byId('iiko-role-hint');
-    if (hint) {
-      hint.textContent = selected.length
-        ? 'В матрице только выбранные должности (' + selected.length + ')'
-        : 'Должности не выбраны — в матрице показаны все';
+    updateRolePanelState();
+  }
+
+  /* Счётчик «выбрано N из M» и подпись кнопки «Выбрать все / Сбросить». */
+  function updateRolePanelState() {
+    const total = document.querySelectorAll('[data-iiko-role]').length;
+    const chosen = selectedRoleIds().length;
+    const counter = byId('iiko-role-count');
+    if (counter) counter.textContent = total ? chosen + ' из ' + total : '—';
+    const toggle = byId('iiko-role-toggle');
+    if (toggle) {
+      toggle.disabled = total === 0;
+      toggle.textContent = total && chosen >= total ? 'Сбросить выбор' : 'Выбрать все';
     }
+    const empty = byId('iiko-role-empty');
+    if (empty) empty.hidden = total > 0;
   }
 
   function selectedRoleIds() {
@@ -214,40 +220,100 @@
     ).map(function (box) { return box.getAttribute('data-iiko-role'); });
   }
 
+  /* Не сохранённые вручную селекты матрицы переносим в состояние, иначе
+   * мгновенная перерисовка после переключения должности их потеряет. */
+  function mergeDraftMapping() {
+    const view = state.mapping;
+    if (!view) return;
+    const current = {};
+    (view.mapping || []).forEach(function (row) {
+      current[row.template_id + '|' + row.day_mode + '|' + row.iiko_role_id] =
+        row.iiko_schedule_type_id;
+    });
+    collectRows().forEach(function (row) {
+      const key = row.template_id + '|' + row.day_mode + '|' + row.iiko_role_id;
+      if (row.iiko_schedule_type_id) current[key] = row.iiko_schedule_type_id;
+      else delete current[key];
+    });
+    view.mapping = Object.keys(current).map(function (key) {
+      const parts = key.split('|');
+      return {
+        template_id: Number(parts[0]), day_mode: parts[1], iiko_role_id: parts[2],
+        iiko_schedule_type_id: current[key]
+      };
+    });
+  }
+
+  let roleSaveTimer = null;
+
+  /* Переключение должности: матрица перерисовывается сразу, выбор уходит на сервер. */
+  function applyRoleSelection(ids) {
+    const view = state.mapping;
+    if (!view) return;
+    mergeDraftMapping();
+    view.mapped_role_ids = ids.slice();
+    updateRolePanelState();
+    renderMappingList(view);
+    saveRoleSelection();
+  }
+
+  /* Сохранение выбора в `POST /api/iiko/config` — дебаунс, побеждает последний. */
+  function saveRoleSelection() {
+    note('iiko-role-note', 'Сохраняем выбор…');
+    if (roleSaveTimer) clearTimeout(roleSaveTimer);
+    roleSaveTimer = setTimeout(function () {
+      roleSaveTimer = null;
+      const ids = roleFilterIds(state.mapping || {});
+      api('/api/iiko/config', {
+        method: 'POST',
+        body: JSON.stringify({ mapped_role_ids: ids })
+      }).then(function (config) {
+        state.config = config;
+        const chosen = roleFilterIds(state.mapping || {}).length;
+        note('iiko-role-note', chosen
+          ? 'Сохранено: ' + chosen + ' должн. Матрица ниже — только по ним.'
+          : 'Ничего не выбрано — матрица пуста, авто-подбор не запустится.', false);
+      }).catch(function (error) {
+        note('iiko-role-note', error.message, true);
+      });
+    }, 250);
+  }
+
+  function onRoleChange(event) {
+    const box = event.target;
+    if (!box || !box.hasAttribute || !box.hasAttribute('data-iiko-role')) return;
+    applyRoleSelection(selectedRoleIds());
+  }
+
   function selectTeamRoles() {
     const view = state.mapping || {};
     const team = view.team_role_ids || [];
-    let count = 0;
+    if (!team.length) {
+      note('iiko-role-note', 'У сотрудников не заполнены должности iiko — обновите справочники', true);
+      return;
+    }
     Array.prototype.forEach.call(document.querySelectorAll('[data-iiko-role]'),
       function (box) {
         box.checked = team.indexOf(box.getAttribute('data-iiko-role')) !== -1;
-        if (box.checked) count += 1;
       });
-    note('iiko-role-note', 'Выбрано ролей команды: ' + count +
-      ' — нажмите «Сохранить выбор»', false);
+    applyRoleSelection(selectedRoleIds());
   }
 
-  async function saveRoleFilter() {
-    const ids = selectedRoleIds();
-    note('iiko-role-note', 'Сохраняем выбор…');
-    try {
-      const config = await api('/api/iiko/config', {
-        method: 'POST',
-        body: JSON.stringify({ mapped_role_ids: ids })
-      });
-      state.config = config;
-      await loadMapping();
-      note('iiko-role-note', ids.length
-        ? 'В матрице: ' + ids.length + ' должн.'
-        : 'Фильтр снят — показаны все должности', false);
-    } catch (error) {
-      note('iiko-role-note', error.message, true);
-    }
+  function toggleAllRoles() {
+    const boxes = document.querySelectorAll('[data-iiko-role]');
+    if (!boxes.length) return;
+    const allChecked = Array.prototype.every.call(boxes, function (box) { return box.checked; });
+    Array.prototype.forEach.call(boxes, function (box) { box.checked = !allChecked; });
+    applyRoleSelection(selectedRoleIds());
   }
 
   function renderMapping(view) {
     state.mapping = view;
-    renderRoleFilter(view);
+    renderRolePanel(view);
+    renderMappingList(view);
+  }
+
+  function renderMappingList(view) {
     const box = byId('iiko-mapping-list');
     if (!box) return;
     if (!view.templates.length) {
@@ -259,9 +325,12 @@
       return;
     }
     const selected = roleFilterIds(view);
-    const roles = selected.length
-      ? view.roles.filter(function (role) { return selected.indexOf(role.id) !== -1; })
-      : view.roles;
+    if (!selected.length) {
+      box.innerHTML = '<p class="settings-hint">Выберите нужные должности в блоке выше.</p>';
+      updateMappingCount();
+      return;
+    }
+    const roles = view.roles.filter(function (role) { return selected.indexOf(role.id) !== -1; });
     if (!roles.length) {
       box.innerHTML = '<p class="settings-hint">Выбранные должности не найдены в справочнике — измените выбор или обновите справочники.</p>';
       return;
@@ -346,6 +415,10 @@
 
   async function autoSuggest() {
     formError('iiko-mapping-error', '');
+    if (!roleFilterIds(state.mapping || {}).length) {
+      note('iiko-mapping-note', 'Сначала отметьте должности в блоке «Должности для синхронизации»', false);
+      return;
+    }
     try {
       const data = await api('/api/iiko/mapping/auto-suggest', { method: 'POST' });
       const suggestions = data.suggestions || [];
@@ -591,7 +664,8 @@
     bindOnce('iiko-mapping-save', 'click', saveMapping);
     bindOnce('iiko-mapping-auto', 'click', autoSuggest);
     bindOnce('iiko-role-team', 'click', selectTeamRoles);
-    bindOnce('iiko-role-save', 'click', saveRoleFilter);
+    bindOnce('iiko-role-toggle', 'click', toggleAllRoles);
+    bindOnce('iiko-role-grid', 'change', onRoleChange);
     bindOnce('iiko-push-preview', 'click', function () { pushPeriod(true); });
     bindOnce('iiko-push-run', 'click', function () { pushPeriod(false); });
     bindOnce('iiko-import-preview', 'click', function () { importHistory(true); });

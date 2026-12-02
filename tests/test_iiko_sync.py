@@ -10,7 +10,9 @@
 3. расчёт `dateFrom`/`dateTo` из типа смены iiko, а не из часов Crew Desk;
 4. защита смен iiko с незнакомым типом от удаления и удаление «наших» смен;
 5. полная автономность: при выключенном модуле/автосинке нет ни одного вызова;
-6. идемпотентность схемы, сохранение матрицы и импорт истории в режиме `dry_run`.
+6. идемпотентность схемы, сохранение матрицы и импорт истории в режиме `dry_run`;
+7. изоляция спец-должностей в авто-подборе: стажёрские и `ШЕФ`-типы смен не
+   достаются обычным бариста, `ВЫХ`/`СОБР`/`УТР/ПЕР` подбираются по маркерам.
 """
 
 from __future__ import annotations
@@ -476,6 +478,92 @@ def test_mapping_and_auto_suggest(engine):
     print("  ok: матрица сохраняется/удаляется, авто-подбор работает")
 
 
+# Шаблон утренней смены в том виде, в каком его отдаёт `mapping_view`.
+MORNING_TEMPLATE = {
+    "id": 1, "name": "УЯ Утро", "point": "uya", "start_time": "07:00",
+    "end_time": "15:30", "is_morning": True, "is_evening": False,
+    "is_overlap": False, "is_weekend": False, "modes": ["pair", "solo"],
+}
+TRAINEE_ROLE = {"id": "role-tr", "code": "TR", "name": "_Стажер"}
+CHEF_ROLE = {"id": "role-ch", "code": "CH", "name": "_ШЕФ-бариста"}
+BARISTA_ROLE = {"id": "role-br", "code": "BR", "name": "_Бариста < 2"}
+
+
+def shift_type(type_id, code, name, start="07:00", minutes=540):
+    """Запись `iiko_schedule_types_cache` в виде словаря для эвристики."""
+    return {"id": type_id, "code": code, "name": name, "start_time": start,
+            "length_minutes": minutes, "comment": ""}
+
+
+def test_auto_suggest_role_isolation():
+    """Категории должностей, выходные, собрания и пересмены — без базы и сети."""
+    score = iiko_sync._schedule_type_score
+    trainee_type = shift_type("t-tr", "СТ 1", "Стажер 2/2")
+    chef_type = shift_type("t-ch", "ШЕФ", "ШЕФ-бариста 2/2")
+    barista_pair = shift_type("t-bp", "БАР", "Бариста < 2 2/2")
+    barista_solo = shift_type("t-bs", "БАР", "Бариста < 2")
+    mode = "pair"
+    # Стажёрский тип — только стажёрской должности, шефский — только шефу.
+    assert score(trainee_type, MORNING_TEMPLATE, [], TRAINEE_ROLE, mode) > 0
+    assert score(trainee_type, MORNING_TEMPLATE, [], BARISTA_ROLE, mode) == 0
+    assert score(trainee_type, MORNING_TEMPLATE, [], CHEF_ROLE, mode) == 0
+    assert score(chef_type, MORNING_TEMPLATE, [], CHEF_ROLE, mode) > 0
+    assert score(chef_type, MORNING_TEMPLATE, [], BARISTA_ROLE, mode) == 0
+    assert score(chef_type, MORNING_TEMPLATE, [], TRAINEE_ROLE, mode) == 0
+    # Парный/одиночный тариф: 2/2 — только режиму pair.
+    assert (score(barista_pair, MORNING_TEMPLATE, [], BARISTA_ROLE, "pair") >
+            score(barista_solo, MORNING_TEMPLATE, [], BARISTA_ROLE, "pair"))
+    assert (score(barista_pair, MORNING_TEMPLATE, [], BARISTA_ROLE, "solo") <
+            score(barista_solo, MORNING_TEMPLATE, [], BARISTA_ROLE, "solo"))
+    # Выходные: бонус ВЫХ-типу и штраф обычному шаблону.
+    weekend = dict(MORNING_TEMPLATE, is_weekend=True)
+    weekend_type = shift_type("t-w", "БАР ВЫХ", "Бариста < 2 (ВЫХ)")
+    assert (score(weekend_type, weekend, [], BARISTA_ROLE, "solo") >
+            score(barista_solo, weekend, [], BARISTA_ROLE, "solo"))
+    # Обычному шаблону ВЫХ-тип не годится: штраф съедает бонусы (ниже порога 3).
+    assert score(weekend_type, MORNING_TEMPLATE, [], BARISTA_ROLE, "solo") < 3
+    # Собрание: СОБР-шаблону нужен СОБР-тип, и наоборот.
+    meeting = dict(MORNING_TEMPLATE, name="УЯ СОБР", start_time="10:00")
+    meeting_type = shift_type("t-mt", "СОБР", "Собрание", start="10:00")
+    assert score(meeting_type, meeting, [], BARISTA_ROLE, "any") > 0
+    assert score(barista_solo, meeting, [], BARISTA_ROLE, "any") == 0
+    assert score(meeting_type, MORNING_TEMPLATE, [], BARISTA_ROLE, "pair") == 0
+    # Пересмен (УТР/ПЕР) не достаётся обычной смене.
+    overlap = dict(MORNING_TEMPLATE, name="ДЕ Утро-пересмен", is_overlap=True,
+                   start_time="08:00")
+    overlap_type = shift_type("t-ov", "УТР/ПЕР", "Утро-пересмен", start="08:00")
+    assert score(overlap_type, MORNING_TEMPLATE, [], BARISTA_ROLE, "any") == 0
+    assert score(overlap_type, overlap, [], BARISTA_ROLE, "any") > 0
+    print("  ok: стажёрские/шефские типы изолированы, ВЫХ/СОБР/УТР-ПЕР учтены")
+
+
+def test_auto_suggest_isolates_special_roles(engine):
+    """Сквозная проверка: бариста не получает стажёрскую или шефскую смену."""
+    seed(engine)
+    with engine.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO iiko_roles_cache (id, code, name)
+            VALUES ('role-tr', 'TR', '_Стажер'), ('role-ch', 'CH', '_ШЕФ-бариста')
+        """))
+        connection.execute(text("""
+            INSERT INTO iiko_schedule_types_cache (id, code, name, start_time,
+                                                   length_minutes, tariff, comment)
+            VALUES ('type-tr', 'СТ 1', 'Стажер 2/2', '07:00', 540, 1.0, ''),
+                   ('type-ch', 'ШЕФ', 'ШЕФ-бариста 2/2', '07:00', 540, 1.0, ''),
+                   ('type-br', 'БАР', 'Бариста < 2 2/2', '07:00', 540, 1.0, '')
+        """))
+    used: dict[str, set[str]] = {}
+    for item in iiko_sync.auto_suggest_mapping(engine)["suggestions"]:
+        used.setdefault(item["iiko_role_id"], set()).add(item["iiko_schedule_type_id"])
+    assert "type-tr" not in used.get("role-1", set()), used.get("role-1")
+    assert "type-ch" not in used.get("role-1", set()), used.get("role-1")
+    assert "type-ch" not in used.get("role-tr", set()), used.get("role-tr")
+    assert "type-tr" not in used.get("role-ch", set()), used.get("role-ch")
+    assert "type-tr" in used.get("role-tr", set()), used.get("role-tr")
+    assert "type-ch" in used.get("role-ch", set()), used.get("role-ch")
+    print("  ok: авто-подбор изолирует стажёрские и шефские должности")
+
+
 def test_import_dry_run_and_commit(engine):
     seed(engine)
     fake = FakeIikoClient({})
@@ -568,8 +656,11 @@ def main() -> int:
         test_disabled_module_makes_no_calls(engine)
     with database() as engine:
         test_schema_idempotent(engine)
+    test_auto_suggest_role_isolation()
     with database() as engine:
         test_mapping_and_auto_suggest(engine)
+    with database() as engine:
+        test_auto_suggest_isolates_special_roles(engine)
     with database() as engine:
         test_import_dry_run_and_commit(engine)
     with database() as engine:

@@ -1325,29 +1325,117 @@ def _point_hints(engine: Engine) -> dict[str, list[str]]:
     return hints
 
 
+_LEADING_UNDERSCORES = re.compile(r"^[_\s]+")
+# Тип смены, начинающийся с «СТ» (стажёр), но не «стойка»: «ст 1», «ст.», «ст-2».
+_TRAINEE_TYPE_START = re.compile(r"^_?\s*ст\b")
+# Маркеры пересменов: такие типы не должны доставаться обычной смене.
+_OVERLAP_MARKERS = ("утр/пер", "пересмен")
+
+
+def _normalize_text(value: Any) -> str:
+    """Регистр, `ё → е`, ведущие подчёркивания и лишние пробелы — не в счёт.
+
+    В iiko должности и типы смен пишут как `_Стажер`, `_Бариста < 2`,
+    `СТ 1` — без нормализации они никогда не совпадают дословно.
+    """
+    text = str(value or "").strip().lower().replace("ё", "е")
+    return " ".join(_LEADING_UNDERSCORES.sub("", text).split())
+
+
+def _role_category(role: dict[str, Any]) -> str:
+    """Категория должности: `trainee` (стажёр), `chef` (шеф) или `barista`."""
+    text = f"{_normalize_text(role.get('name'))} {_normalize_text(role.get('code'))}"
+    if "стаж" in text:
+        return "trainee"
+    if "шеф" in text:
+        return "chef"
+    return "barista"
+
+
+def _schedule_type_text(schedule_type: dict[str, Any]) -> str:
+    """Код и название типа смены без комментария — по ним ищем маркеры."""
+    return " ".join(part for part in (_normalize_text(schedule_type.get("code")),
+                                      _normalize_text(schedule_type.get("name"))) if part)
+
+
+def _is_trainee_type(text: str) -> bool:
+    return "стаж" in text or bool(_TRAINEE_TYPE_START.match(text))
+
+
+def _is_chef_type(text: str) -> bool:
+    return "шеф" in text
+
+
+def _is_overlap_type(text: str) -> bool:
+    return any(marker in text for marker in _OVERLAP_MARKERS)
+
+
 def _schedule_type_score(schedule_type: dict[str, Any], template: dict[str, Any],
-                         hints: list[str], role_name: str, mode: str) -> int:
-    """Эвристическая оценка «насколько тип смены подходит этой паре»."""
-    haystack = " ".join(str(schedule_type.get(key) or "")
-                        for key in ("code", "name", "comment")).lower()
+                         hints: list[str], role: dict[str, Any], mode: str) -> int:
+    """Эвристическая оценка «насколько тип смены подходит этой паре».
+
+    Жёсткие правила (score = 0, пара даже не рассматривается):
+    * стажёрские типы — только для стажёрских должностей, `шеф`-типы — только для
+      шеф-должностей (иначе всем подставлялась смена стажёра);
+    * `СОБР`-шаблону нужен `СОБР`-тип, и наоборот;
+    * `УТР/ПЕР`- и пересменные типы не подходят обычной смене.
+    """
     if int(schedule_type.get("length_minutes") or 0) <= 0:
         return 0
+    type_text = _schedule_type_text(schedule_type)
+    template_text = _normalize_text(template.get("name"))
+    category = _role_category(role)
+    trainee_type = _is_trainee_type(type_text)
+    chef_type = _is_chef_type(type_text)
+    if trainee_type and category != "trainee":
+        return 0
+    if chef_type and category != "chef":
+        return 0
+    meeting_template = "собр" in template_text
+    if meeting_template != ("собр" in type_text):
+        return 0
+    overlap_template = bool(template.get("is_overlap")) or any(
+        marker in template_text for marker in _OVERLAP_MARKERS)
+    if not overlap_template and _is_overlap_type(type_text):
+        return 0
+    haystack = " ".join(part for part in (
+        type_text, _normalize_text(schedule_type.get("comment"))) if part)
     score = 0
     if _hhmm(schedule_type.get("start_time")) == template["start_time"]:
         score += 3
     if any(hint and hint in haystack for hint in hints):
         score += 2
-    pair_marker = "2/2" in haystack or "2х2" in haystack
-    if mode == "pair" and pair_marker:
-        score += 2
-    elif mode == "solo" and not pair_marker:
+    # Точное имя должности в типе смены: `_Бариста < 2` → `бариста < 2`.
+    role_text = _normalize_text(role.get("name"))
+    if role_text and role_text in haystack:
+        score += 3
+    elif category == "barista" and "бариста" in haystack:
         score += 1
-    role = role_name.strip().lower()
-    if role and role in haystack:
-        score += 2
-    if template.get("is_weekend") and any(marker in haystack
-                                          for marker in ("вых", "праздн", "собр")):
-        score += 2
+    if category == "trainee" and trainee_type:
+        score += 3
+    if category == "chef" and chef_type:
+        score += 3
+    pair_marker = "2/2" in haystack or "2х2" in haystack
+    if mode == "pair":
+        if pair_marker:
+            score += 2
+    elif mode == "solo":
+        score -= 2 if pair_marker else 1
+    elif pair_marker:
+        # Режим «Любой» — это пересмен и собрания, парный тариф им не нужен.
+        score -= 1
+    if template.get("is_weekend"):
+        if "вых" in type_text:
+            score += 4
+        elif "праздн" in type_text:
+            score += 2
+    elif "вых" in type_text:
+        # Обычной смене выходной тип не годится: штраф больше любого бонуса.
+        score -= 6
+    if meeting_template:
+        score += 3
+    if overlap_template and _is_overlap_type(type_text):
+        score += 3
     return score
 
 
@@ -1356,7 +1444,9 @@ def auto_suggest_mapping(engine: Engine) -> dict[str, Any]:
 
     Признаки: совпадение `startTime` типа смены с началом шаблона, вхождение
     кода/названия точки в код/название типа, маркер `2/2` для парного режима,
-    совпадение названия должности, маркеры выходных/праздников.
+    нормализованное совпадение названия должности, маркеры выходных/праздников,
+    собраний и пересменов. Стажёрские и `шеф`-типы смен достаются только
+    одноимённым должностям (см. `_schedule_type_score`).
     """
     view = mapping_view(engine)
     if not view["schedule_types"] or not view["roles"]:
@@ -1376,7 +1466,7 @@ def auto_suggest_mapping(engine: Engine) -> dict[str, Any]:
                 best_score = 0
                 for schedule_type in view["schedule_types"]:
                     score = _schedule_type_score(schedule_type, template, hints,
-                                                 role["name"], mode)
+                                                 role, mode)
                     if score > best_score:
                         best, best_score = schedule_type, score
                 if best is None or best_score < 3:
