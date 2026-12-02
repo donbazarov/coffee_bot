@@ -11012,6 +11012,9 @@ function selectControlModule(code) {
   controlState.current = code;
   document.querySelectorAll('[data-control-module]').forEach((block) => { block.hidden = block.dataset.controlModule !== code; });
   renderControlNav();
+  // «Синхронизация iiko» подгружает настройки и матрицу при открытии раздела:
+  // пока он выключен в панели, запросов к iiko не происходит вообще.
+  if (code === 'iiko_sync' && window.NeftIiko) window.NeftIiko.open();
 }
 
 function ensureControlSelection() {

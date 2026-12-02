@@ -57,6 +57,12 @@ MODULES: tuple[dict[str, Any], ...] = (
      "permission": "", "settable": True},
     {"code": "stories", "title": "Истории гостей", "icon": "i-camera", "view": "",
      "permission": "stories", "settable": True},
+    # Синхронизация графика с iikoServer (`bot/web/iiko_sync.py`): опциональный
+    # модуль и по умолчанию ВЫКЛЮЧЕН — без него Crew Desk полностью автономен и
+    # не делает ни одного запроса к iiko. Своей вьюхи нет: интерфейс живёт в
+    # панели управления.
+    {"code": "iiko_sync", "title": "Синхронизация iiko", "icon": "i-refresh", "view": "",
+     "permission": "admin", "settable": True, "default_enabled": False},
     {"code": "team", "title": "Команда", "icon": "i-team", "view": "team",
      "permission": "admin", "settable": True},
     {"code": "analytics", "title": "Аналитика", "icon": "i-chart", "view": "analytics",
@@ -84,16 +90,19 @@ def _state_key(code: str) -> str:
 
 
 def initialize_schema(engine: Engine) -> None:
-    """Досеивает отсутствующие флаги модулей (включены по умолчанию).
+    """Досеивает отсутствующие флаги модулей.
 
     `INSERT OR IGNORE`: повторный старт ничего не перезаписывает — выключенный
-    наставником модуль не включится сам после рестарта.
+    наставником модуль не включится сам после рестарта. Модуль с
+    `default_enabled: False` (например, синхронизация с iiko) появляется
+    выключенным: пока его не включат, он не делает ни одного внешнего запроса.
     """
     with engine.begin() as connection:
-        for code in module_codes():
+        for module in MODULES:
+            default = "1" if module.get("default_enabled", True) else "0"
             connection.execute(text("""
-                INSERT OR IGNORE INTO web_app_settings (key, value) VALUES (:key, '1')
-            """), {"key": _state_key(code)})
+                INSERT OR IGNORE INTO web_app_settings (key, value) VALUES (:key, :value)
+            """), {"key": _state_key(module["code"]), "value": default})
 
 
 def _read_states(engine: Engine) -> dict[str, str]:
@@ -115,7 +124,9 @@ def load_modules(engine: Engine, user: dict[str, Any] | None) -> list[dict[str, 
     for module in MODULES:
         if module["permission"] and not access_roles.allows(user or {}, module["permission"]):
             continue
-        result.append({**module, "enabled": stored.get(_state_key(module["code"]), "1") == "1"})
+        default = "1" if module.get("default_enabled", True) else "0"
+        enabled = stored.get(_state_key(module["code"]), default) == "1"
+        result.append({**module, "enabled": enabled})
     return result
 
 

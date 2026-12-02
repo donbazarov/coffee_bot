@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from bot.config import BotConfig
 from bot.database.models import engine, init_db
-from bot.web import access_code, access_roles, analytics, announcements, avatars, calendar_feed, chat, drink_descriptions, gamification, knowledge_base, maintenance, modules, notification_registry, notifications, push, schedule_snapshot, stories_service, tasks, telegram_login, telegram_publish, workload_service, work_points
+from bot.web import access_code, access_roles, analytics, announcements, avatars, calendar_feed, chat, drink_descriptions, gamification, iiko_sync, knowledge_base, maintenance, modules, notification_registry, notifications, push, schedule_snapshot, stories_service, tasks, telegram_login, telegram_publish, workload_service, work_points
 from bot.web.auth import COOKIE_NAME, SESSION_MAX_AGE, SESSION_RENEW_AFTER, create_session, read_session, register_or_find_telegram_user, verify_telegram_login
 from bot.web.deps import check_csrf as _check_csrf, require_csrf, require_permission, require_permission_csrf, require_user, session_user as _session_user
 from bot.web.calendar_service import (
@@ -122,6 +122,9 @@ app.include_router(work_points.points_router)
 app.include_router(work_points.settings_router)
 # Единый личный календарь (bot/web/calendar_feed.py): ссылки на фид и .ics.
 app.include_router(calendar_feed.feed_router)
+# Синхронизация графика с iikoServer (bot/web/iiko_sync.py): изолированный
+# опциональный модуль — по умолчанию выключен, пока его не включат в панели.
+app.include_router(iiko_sync.router)
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 ICONS_DIR = BASE_DIR / "static" / "icons"
 
@@ -135,7 +138,7 @@ def _static_version() -> str:
     digest = hashlib.sha1()
     for name in (
         "fonts.css", "theme-boot.js", "app.css", "app.js", "pwa-install.js",
-        "chat.js", "touch.js", "sw.js", "login-wait.js",
+        "chat.js", "touch.js", "sw.js", "login-wait.js", "iiko.js",
         "stories/app.js", "stories/styles.css",
         # 3D-модель медали и вендорный бандл model-viewer: имена файлов не
         # меняются при обновлении, а /static/**?v= кешируется на год — версия
@@ -215,6 +218,10 @@ def migrate_database():
     initialize_calendar_schema(engine)
     # Единый календарь: поля пользователя (эпоха сброса ссылок, напоминания).
     calendar_feed.initialize_feed_schema(engine)
+    # Синхронизация с iiko: колонки сотрудника и таблицы iiko_* создаются
+    # всегда (это дёшево и идемпотентно), но модуль при этом остаётся выключен —
+    # никаких запросов к iiko до включения в панели управления.
+    iiko_sync.initialize_schema(engine)
     # Флаги модулей (вкл/выкл в панели управления) живут в web_app_settings —
     # таблица уже создана initialize_calendar_schema строкой выше.
     modules.initialize_schema(engine)
@@ -971,7 +978,8 @@ async def update_app_settings(request: Request, _: dict[str, Any] = Depends(requ
 
 
 @app.post("/api/shifts/save")
-async def save_calendar_changes(request: Request, user: dict[str, Any] = Depends(require_csrf)):
+async def save_calendar_changes(request: Request, background: BackgroundTasks,
+                                user: dict[str, Any] = Depends(require_csrf)):
     payload = await _read_json_object(request)
     operations = payload.get("operations")
     if not isinstance(operations, list) or any(not isinstance(item, dict) for item in operations):
@@ -1015,6 +1023,12 @@ async def save_calendar_changes(request: Request, user: dict[str, Any] = Depends
         )
         if created:
             notify_announcement_push(created, user["id"])
+    # Точечная отправка в iiko: только если модуль включён и включён автосинк.
+    # Задача уходит в фон уже после ответа, поэтому недоступность iiko не может
+    # откатить сохранение графика — проблемные смены получат `sync_status=error`.
+    affected_days = result.get("affected_days") or []
+    if affected_days and iiko_sync.auto_sync_enabled(engine):
+        background.add_task(iiko_sync.sync_after_calendar_change, engine, affected_days)
     return result
 
 

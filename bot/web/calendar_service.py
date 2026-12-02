@@ -689,6 +689,14 @@ def apply_schedule_changes(engine: Engine, actor_id: int, operations: list[dict[
             cells.append({**operation, "employee": employee, "iiko_id": iiko_id, "old_rows": old_rows, "unchanged": unchanged})
 
         changes = [cell for cell in cells if not cell["unchanged"]]
+        # (дата, точка), которых коснулась правка — включая прежние точки
+        # перенесённых и удалённых смен. По ним точечная синхронизация с iiko
+        # пересчитывает соседние смены того же дня (bot/web/iiko_sync.py).
+        affected_days = sorted(
+            {(cell["date"], cell["point"]) for cell in changes if not cell["delete"]}
+            | {(cell["date"], old["point"]) for cell in changes for old in cell["old_rows"]}
+        )
+        affected_payload = [{"date": day, "point": point} for day, point in affected_days]
         affected_keys = {(cell["date"], cell["iiko_id"]) for cell in changes}
         for cell in changes:
             if cell["delete"]:
@@ -800,12 +808,13 @@ def apply_schedule_changes(engine: Engine, actor_id: int, operations: list[dict[
                 "logged": 1 if snapshots else 0,
                 "published": bool(snapshots), "snapshots": snapshots,
                 "period_start": period_start, "period_end": period_end,
-                "changes_count": len(changes),
+                "changes_count": len(changes), "affected_days": affected_payload,
             }
         else:
             result = {
                 "changed": changed_count, "cleared": cleared_count, "change_type": "swap",
                 "logged": len(changes), "swap_lines": _swap_lines(engine, changes),
+                "affected_days": affected_payload,
             }
 
     if result.get("published"):

@@ -3322,3 +3322,46 @@ span.maintenance-qty { display: inline-flex; align-items: center; justify-conten
   .main-point-actions { grid-column: 1 / -1; justify-content: flex-end; }
   .main-point-row .button { min-height: 44px; }
 }
+
+/* --- Синхронизация iiko (панель управления) ----------------------------- */
+
+.iiko-match { margin-top: 12px; }
+.iiko-match-line { margin: 0 0 6px; color: var(--muted); font-size: 13px; }
+.iiko-match-line strong { color: var(--text); }
+.iiko-bad { color: #c0392b; }
+.iiko-unmatched summary { cursor: pointer; font-size: 13px; }
+.iiko-unmatched ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.iiko-mapping-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.iiko-mapping-group { padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; }
+.iiko-mapping-group header { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.iiko-mapping-group header small { color: var(--muted); font-size: 12px; }
+.iiko-mapping-row { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+.iiko-mapping-row:first-of-type { border-top: 0; }
+.iiko-mapping-label { display: flex; flex-direction: column; flex: 0 0 140px; }
+.iiko-mapping-label small { color: var(--muted); font-size: 12px; }
+.iiko-mapping-row select { flex: 1 1 auto; min-width: 0; }
+.iiko-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.iiko-subheading { margin-top: 20px; }
+.iiko-log { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.iiko-log-row { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; }
+.iiko-log-status { font: 600 11px var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.iiko-log-row.is-ok .iiko-log-status { color: #2a9d8f; }
+.iiko-log-row.is-partial .iiko-log-status { color: #b7791f; }
+.iiko-log-row.is-error .iiko-log-status { color: #c0392b; }
+.iiko-log-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.iiko-log-body small { color: var(--muted); font-size: 12px; word-break: break-word; }
+.iiko-log-row time { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.iiko-problems { margin-top: 10px; font-size: 13px; }
+.iiko-problems summary { cursor: pointer; }
+.iiko-problems ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); }
+.iiko-result:empty { display: none; }
+.account-note.is-error { color: #c0392b; }
+
+@media (max-width: 760px) {
+  .iiko-grid { grid-template-columns: minmax(0, 1fr); }
+  .iiko-mapping-row { flex-direction: column; align-items: stretch; gap: 6px; }
+  .iiko-mapping-label { flex: 0 0 auto; }
+  .iiko-log-row { grid-template-columns: minmax(0, 1fr); }
+  .iiko-log-row time { justify-self: start; }
+}
+

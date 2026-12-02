@@ -1,0 +1,442 @@
+"""Самопроверка модуля синхронизации с iiko (`bot/web/iiko_sync.py`).
+
+Запускается без pytest — как обычный скрипт на временной базе SQLite:
+
+    python tests/test_iiko_sync.py
+
+Проверяется то, что легко сломать правкой и больно ловить в проде:
+1. шифрование/дешифрование пароля iiko (Fernet) и отсутствие пароля в настройках;
+2. выбор режима дня `pair`/`solo` и fallback `solo → any → pair`;
+3. расчёт `dateFrom`/`dateTo` из типа смены iiko, а не из часов Crew Desk;
+4. защита смен iiko с незнакомым типом от удаления и удаление «наших» смен;
+5. полная автономность: при выключенном модуле/автосинке нет ни одного вызова;
+6. идемпотентность схемы, сохранение матрицы и импорт истории в режиме `dry_run`.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import sys
+import tempfile
+from datetime import date
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import create_engine, text
+
+# Скрипт запускают и как `python tests/test_iiko_sync.py`, и через pytest —
+# в обоих случаях корень репозитория должен быть в sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+# Консоль Windows по умолчанию не в UTF-8: без этого print с «→» падает.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+from bot.web import iiko_sync, work_points  # noqa: E402
+
+# Ключ шифрования — только для теста: в проде он берётся из ENCRYPTION_KEY или
+# из файла в томе data/ (см. docs/iiko-sync.md).
+os.environ.setdefault("ENCRYPTION_KEY", "3fC0dP0m1Vn7sJ0n9p2b4q6t8w1y3z5A7c9e1g3i5k=")
+os.environ.setdefault("WEB_TIMEZONE", "Europe/Moscow")
+
+DAY = date(2026, 10, 23)
+POINT = "uya"
+
+_BOOTSTRAP = (
+    """CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, iiko_id INTEGER,
+        display_name TEXT, role TEXT NOT NULL DEFAULT 'barista',
+        is_active INTEGER DEFAULT 1)""",
+    """CREATE TABLE IF NOT EXISTS shift_types (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, start_time TIME NOT NULL,
+        end_time TIME NOT NULL, point TEXT NOT NULL, name TEXT NOT NULL,
+        shift_type TEXT NOT NULL, created_at DATETIME)""",
+    """CREATE TABLE IF NOT EXISTS schedule (
+        shift_id INTEGER PRIMARY KEY AUTOINCREMENT, shift_date DATE NOT NULL,
+        iiko_id TEXT NOT NULL, shift_type_id INTEGER NOT NULL, created_at DATETIME,
+        updated_at DATETIME, source TEXT, version INTEGER, is_active INTEGER)""",
+    """CREATE TABLE IF NOT EXISTS web_shift_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, name TEXT,
+        start_time TEXT, end_time TEXT, point TEXT, order_index INTEGER DEFAULT 0,
+        is_morning INTEGER DEFAULT 0, is_evening INTEGER DEFAULT 0,
+        is_overlap INTEGER DEFAULT 0, is_weekend INTEGER DEFAULT 0,
+        created_at DATETIME, updated_at DATETIME)""",
+    "CREATE TABLE IF NOT EXISTS web_app_settings (key TEXT PRIMARY KEY, "
+    "value TEXT NOT NULL, updated_at DATETIME)",
+)
+
+
+@contextlib.contextmanager
+def database():
+    """Временная база со схемой графика и модуля (на каждый тест — своя)."""
+    handle, path = tempfile.mkstemp(prefix="iiko-selftest-", suffix=".db")
+    os.close(handle)
+    engine = create_engine("sqlite:///" + path.replace("\\", "/"),
+                           connect_args={"check_same_thread": False})
+    try:
+        with engine.begin() as connection:
+            for ddl in _BOOTSTRAP:
+                connection.execute(text(ddl))
+        work_points.initialize_schema(engine)
+        iiko_sync.initialize_schema(engine)
+        yield engine
+    finally:
+        engine.dispose()
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+
+
+class FakeIikoClient:
+    """Мок iikoServer: отдаёт заданное расписание и считает вызовы записи."""
+
+    remote: list[dict] = []
+
+    def __init__(self, settings):
+        self.settings = settings
+        self.created: list[dict] = []
+        self.updated: list[dict] = []
+        self.deleted: list[str] = []
+        self.calls = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *info):
+        return False
+
+    def get_schedule(self, date_from, date_to):
+        self.calls += 1
+        return list(self.remote)
+
+    def create_shift(self, employee_id, role_id, department_id, schedule_type_id,
+                     schedule_type_code, date_from_iso, date_to_iso, non_paid_minutes=0):
+        self.created.append({"employee": employee_id, "type": schedule_type_id,
+                             "from": date_from_iso, "to": date_to_iso})
+        return "iiko-created"
+
+    def update_shift(self, shift_id, *args, **kwargs):
+        self.updated.append({"id": shift_id})
+
+    def delete_shift(self, shift_id):
+        self.deleted.append(shift_id)
+
+
+def factory(fake: FakeIikoClient):
+    """Фабрика клиента в том виде, в каком её принимают функции модуля."""
+    return lambda settings: fake
+
+
+def test_password_encryption(engine):
+    seed(engine)
+    stored = iiko_sync.read_settings(engine)[iiko_sync.KEY_PASSWORD]
+    assert stored, "пароль должен сохраняться"
+    assert "top-secret" not in stored, "пароль обязан храниться зашифрованным"
+    assert iiko_sync.decrypt_password(stored) == "top-secret"
+    assert iiko_sync.require_credentials(engine)[iiko_sync.KEY_DEPARTMENT] == "dep-1"
+    print("  ok: пароль шифруется, расшифровывается и не отдаётся наружу")
+
+
+def test_day_mode_and_fallback():
+    morning = {"is_morning": True}
+    evening = {"is_evening": True}
+    assert iiko_sync.day_mode(morning, False, 2, 2) == "pair"
+    assert iiko_sync.day_mode(morning, True, 2, 2) == "solo", "пересмен → одиночный тариф"
+    assert iiko_sync.day_mode(morning, False, 1, 2) == "solo", "один утренний → одиночный"
+    assert iiko_sync.day_mode(evening, False, 2, 1) == "solo", "один вечерний → одиночный"
+    assert iiko_sync.day_mode(evening, False, 2, 2) == "pair"
+    assert iiko_sync.day_mode({}, False, 2, 2) == "any"
+    mapping = {(1, "pair", "role-1"): "type-pair",
+               (1, "any", "role-2"): "type-any",
+               (1, "solo", "role-3"): "type-solo"}
+    assert iiko_sync.resolve_schedule_type(mapping, 1, "role-1", "solo") == "type-pair"
+    assert iiko_sync.resolve_schedule_type(mapping, 1, "role-2", "solo") == "type-any"
+    assert iiko_sync.resolve_schedule_type(mapping, 1, "role-3", "solo") == "type-solo"
+    assert iiko_sync.resolve_schedule_type(mapping, 1, "role-1", "pair") == "type-pair"
+    assert iiko_sync.resolve_schedule_type(mapping, 9, "role-1", "pair") is None
+    print("  ok: pair/solo/any и fallback solo → any → pair")
+
+
+def test_shift_window():
+    zone = ZoneInfo("Europe/Moscow")
+    start, end = iiko_sync.shift_window(
+        DAY, {"start_time": "07:00", "length_minutes": 540}, zone)
+    assert start == "2026-10-23T07:00:00+03:00", start
+    assert end == "2026-10-23T16:00:00+03:00", end
+    print("  ok: dateFrom/dateTo считаются из типа смены iiko")
+
+
+def test_push_protects_foreign_shifts(engine):
+    seed(engine)
+    fake = FakeIikoClient({})
+    fake.remote = [
+        {"id": "iiko-1", "employeeId": "emp-1", "scheduleTypeId": "type-pair",
+         "dateFrom": "2026-10-23T07:00:00+03:00", "dateTo": "2026-10-23T16:00:00+03:00"},
+        {"id": "iiko-emp1-extra", "employeeId": "emp-1", "scheduleTypeId": "type-pair",
+         "dateFrom": "2026-10-23T12:00:00+03:00", "dateTo": "2026-10-23T21:00:00+03:00"},
+        {"id": "iiko-genka", "employeeId": "emp-1", "scheduleTypeId": "type-genka",
+         "dateFrom": "2026-10-23T18:00:00+03:00", "dateTo": "2026-10-23T21:00:00+03:00"},
+        {"id": "iiko-emp2", "employeeId": "emp-2", "scheduleTypeId": "type-pair",
+         "dateFrom": "2026-10-22T07:00:00+03:00", "dateTo": "2026-10-22T16:00:00+03:00"},
+        {"id": "iiko-emp3", "employeeId": "emp-3", "scheduleTypeId": "type-genka",
+         "dateFrom": "2026-10-22T09:00:00+03:00", "dateTo": "2026-10-22T12:00:00+03:00"},
+    ]
+    result = iiko_sync.push_days(engine, [(DAY.isoformat(), POINT)],
+                                 client_factory=factory(fake))
+    assert not fake.created, "смена уже есть в iiko того же типа — создавать дубль нельзя"
+    assert fake.deleted == ["iiko-emp2"], fake.deleted
+    assert "iiko-genka" not in fake.deleted
+    assert "iiko-emp3" not in fake.deleted
+    assert result["totals"]["deleted"] == 1
+    assert result["totals"]["protected"] == 1, result["totals"]
+    with engine.connect() as connection:
+        link = connection.execute(text("""
+            SELECT iiko_shift_id, sync_status FROM iiko_shift_links WHERE schedule_id = 1
+        """)).mappings().first()
+    assert link and link["iiko_shift_id"] == "iiko-1" and link["sync_status"] == "synced"
+    print("  ok: чужие смены iiko (генуборка) не удаляются, «наши» — удаляются")
+
+
+def test_push_create_uses_type_window(engine):
+    seed(engine)
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM schedule"))
+        connection.execute(text("""
+            INSERT INTO schedule (shift_id, shift_date, iiko_id, shift_type_id,
+                                  source, version, is_active)
+            VALUES (2, :day, '102', 1, 'manual', 1, 1)
+        """), {"day": DAY.isoformat()})
+    fake = FakeIikoClient({})
+    fake.remote = []
+    iiko_sync.push_days(engine, [(DAY.isoformat(), POINT)], client_factory=factory(fake))
+    assert fake.created, "смена должна быть создана в iiko"
+    created = fake.created[0]
+    assert created["from"] == "2026-10-23T07:00:00+03:00", created
+    assert created["to"] == "2026-10-23T16:00:00+03:00", "длительность берётся из типа смены"
+    assert created["type"] == "type-pair", created
+    with engine.connect() as connection:
+        link = connection.execute(text("""
+            SELECT iiko_shift_id, sync_status FROM iiko_shift_links WHERE schedule_id = 2
+        """)).mappings().first()
+    assert link and link["iiko_shift_id"] == "iiko-created"
+    assert link["sync_status"] == "synced"
+    print("  ok: создание смены идёт по времени типа смены, связь записана")
+
+
+def test_orphan_links_purged_before_adoption(engine):
+    seed(engine)
+    first = FakeIikoClient({})
+    first.remote = []
+    iiko_sync.push_days(engine, [(DAY.isoformat(), POINT)], client_factory=factory(first))
+    assert first.created, "первая отправка должна создать смену"
+    # Смену переставили (удалили и создали заново): связь осталась «сиротой»,
+    # потому что PRAGMA foreign_keys в проекте не включён.
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM schedule WHERE shift_id = 1"))
+        connection.execute(text("""
+            INSERT INTO schedule (shift_id, shift_date, iiko_id, shift_type_id,
+                                  source, version, is_active)
+            VALUES (5, :day, '101', 1, 'manual', 1, 1)
+        """), {"day": DAY.isoformat()})
+    second = FakeIikoClient({})
+    second.remote = [{
+        "id": "iiko-created", "employeeId": "emp-1", "scheduleTypeId": "type-pair",
+        "dateFrom": "2026-10-23T07:00:00+03:00", "dateTo": "2026-10-23T16:00:00+03:00",
+    }]
+    result = iiko_sync.push_days(engine, [(DAY.isoformat(), POINT)],
+                                 client_factory=factory(second))
+    assert not second.created, "существующая смена iiko должна переиспользоваться"
+    assert not second.deleted, "смену нельзя удалять, её просто перепривязали"
+    assert result["totals"]["unchanged"] == 1
+    with engine.connect() as connection:
+        link = connection.execute(text(
+            "SELECT schedule_id, iiko_shift_id FROM iiko_shift_links")).mappings().all()
+    assert len(link) == 1 and link[0]["schedule_id"] == 5, link
+    assert link[0]["iiko_shift_id"] == "iiko-created"
+    print("  ok: «сиротские» связи чистятся, смена iiko переиспользуется")
+
+
+def seed(engine):
+    """Сотрудники, шаблон, смена, тип смены iiko, пара сопоставления и настройки."""
+    with engine.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO users (id, name, iiko_id, iiko_uuid, iiko_role_id, iiko_role_name)
+            VALUES (1, 'Бариста', 101, 'emp-1', 'role-1', 'Бариста'),
+                   (2, 'Стажёр', 102, 'emp-2', 'role-1', 'Бариста'),
+                   (3, 'Менеджер', 103, 'emp-3', 'role-1', 'Бариста')
+        """))
+        connection.execute(text("""
+            INSERT INTO web_shift_templates (id, user_id, name, start_time, end_time,
+                                             point, is_morning)
+            VALUES (1, 1, 'УЯ утро', '07:00', '15:30', 'uya', 1)
+        """))
+        connection.execute(text("""
+            INSERT INTO shift_types (id, start_time, end_time, point, name, shift_type)
+            VALUES (1, '07:00', '15:30', 'uya', 'Утро uya', 'morning')
+        """))
+        connection.execute(text("""
+            INSERT INTO schedule (shift_id, shift_date, iiko_id, shift_type_id,
+                                  source, version, is_active)
+            VALUES (1, :day, '101', 1, 'manual', 1, 1)
+        """), {"day": DAY.isoformat()})
+        connection.execute(text("""
+            INSERT INTO iiko_schedule_types_cache (id, code, name, start_time,
+                                                   length_minutes, tariff, comment)
+            VALUES ('type-pair', 'УТРО 2/2', 'Утро 2/2', '07:00', 540, 1.0, ''),
+                   ('type-solo', 'УТРО', 'Утро один', '07:00', 480, 1.0, ''),
+                   ('type-genka', 'ГЕН', 'Генеральная уборка', '09:00', 180, 1.0, '')
+        """))
+        connection.execute(text("""
+            INSERT INTO iiko_shift_mapping (template_id, day_mode, iiko_role_id,
+                                            iiko_schedule_type_id)
+            VALUES (1, 'pair', 'role-1', 'type-pair')
+        """))
+        connection.execute(text("""
+            INSERT INTO iiko_roles_cache (id, code, name) VALUES ('role-1', 'BAR', 'Бариста')
+        """))
+        connection.execute(text("""
+            INSERT INTO web_app_settings (key, value) VALUES (:key, '1')
+            ON CONFLICT(key) DO UPDATE SET value = '1'
+        """), {"key": iiko_sync.MODULE_FLAG_KEY})
+    iiko_sync.save_settings(engine, {
+        iiko_sync.KEY_SERVER_URL: "https://iiko.example/resto",
+        iiko_sync.KEY_LOGIN: "crewdesk",
+        iiko_sync.KEY_DEPARTMENT: "dep-1",
+        iiko_sync.KEY_PASSWORD: iiko_sync.encrypt_password("top-secret"),
+        iiko_sync.KEY_AUTO_SYNC: "1",
+    })
+
+
+def test_disabled_module_makes_no_calls(engine):
+    seed(engine)
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE web_app_settings SET value = '0' WHERE key = :key"),
+                           {"key": iiko_sync.MODULE_FLAG_KEY})
+    assert iiko_sync.is_enabled(engine) is False
+    assert iiko_sync.auto_sync_enabled(engine) is False
+
+    original = iiko_sync.push_days
+    calls: list[int] = []
+
+    def forbidden(*args, **kwargs):
+        calls.append(1)
+        raise AssertionError("при выключенном модуле сетевых вызовов быть не должно")
+
+    iiko_sync.push_days = forbidden
+    try:
+        iiko_sync.sync_after_calendar_change(
+            engine, [{"date": DAY.isoformat(), "point": POINT}])
+        # Модуль включили, но автосинк в настройках выключен — тоже тишина.
+        with engine.begin() as connection:
+            connection.execute(
+                text("UPDATE web_app_settings SET value = '1' WHERE key = :key"),
+                {"key": iiko_sync.MODULE_FLAG_KEY})
+        iiko_sync.save_settings(engine, {iiko_sync.KEY_AUTO_SYNC: "0"})
+        iiko_sync.sync_after_calendar_change(
+            engine, [{"date": DAY.isoformat(), "point": POINT}])
+    finally:
+        iiko_sync.push_days = original
+    assert not calls, "календарь и график не должны обращаться к iiko"
+    print("  ok: выключенный модуль/автосинк не делает ни одного вызова")
+
+
+def test_schema_idempotent(engine):
+    iiko_sync.initialize_schema(engine)
+    iiko_sync.initialize_schema(engine)
+    with engine.connect() as connection:
+        tables = {row[0] for row in
+                  connection.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='table'")}
+        columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(users)")}
+        keys = connection.execute(text(
+            "SELECT COUNT(*) FROM web_app_settings WHERE key LIKE 'iiko.%'")).scalar_one()
+    for table in ("iiko_roles_cache", "iiko_schedule_types_cache", "iiko_shift_mapping",
+                  "iiko_shift_links", "iiko_sync_log"):
+        assert table in tables, table
+    assert {"iiko_uuid", "iiko_role_id", "iiko_role_name"} <= columns
+    assert int(keys) == len(iiko_sync.SETTING_KEYS), keys
+    print("  ok: схема идемпотентна, ключи настроек не дублируются")
+
+
+def test_mapping_and_auto_suggest(engine):
+    seed(engine)
+    view = iiko_sync.save_mapping(engine, [{
+        "template_id": 1, "day_mode": "solo", "iiko_role_id": "role-1",
+        "iiko_schedule_type_id": "type-solo",
+    }])
+    assert any(row["day_mode"] == "solo" and row["iiko_schedule_type_id"] == "type-solo"
+               for row in view["mapping"])
+    view = iiko_sync.save_mapping(engine, [{
+        "template_id": 1, "day_mode": "solo", "iiko_role_id": "role-1",
+        "iiko_schedule_type_id": "",
+    }])
+    assert not any(row["day_mode"] == "solo" for row in view["mapping"])
+    suggestions = iiko_sync.auto_suggest_mapping(engine)["suggestions"]
+    assert suggestions, "авто-подбор должен предложить хотя бы одну пару"
+    assert all(item["score"] >= 3 for item in suggestions)
+    print("  ok: матрица сохраняется/удаляется, авто-подбор работает")
+
+
+def test_import_dry_run_and_commit(engine):
+    seed(engine)
+    fake = FakeIikoClient({})
+    fake.remote = [
+        {"id": "iiko-hist", "employeeId": "emp-2", "scheduleTypeId": "type-pair",
+         "dateFrom": "2026-10-20T07:00:00+03:00", "dateTo": "2026-10-20T16:00:00+03:00"},
+        {"id": "iiko-unknown", "employeeId": "emp-404", "scheduleTypeId": "type-pair",
+         "dateFrom": "2026-10-20T07:00:00+03:00", "dateTo": "2026-10-20T16:00:00+03:00"},
+        {"id": "iiko-genka", "employeeId": "emp-2", "scheduleTypeId": "type-genka",
+         "dateFrom": "2026-10-21T09:00:00+03:00", "dateTo": "2026-10-21T12:00:00+03:00"},
+    ]
+    preview = iiko_sync.import_history_from_iiko(
+        engine, date(2026, 10, 20), date(2026, 10, 21), dry_run=True,
+        client_factory=factory(fake))
+    stats = preview["stats"]
+    assert stats["found"] == 3, stats
+    assert stats["planned"] == 1, stats
+    assert stats["skipped_unknown_employee"] == 1, stats
+    assert stats["skipped_unknown_point"] == 1, stats
+    assert stats["created"] == 0
+    with engine.connect() as connection:
+        rows = connection.execute(text(
+            "SELECT COUNT(*) FROM schedule WHERE shift_date = '2026-10-20'")).scalar_one()
+    assert int(rows) == 0, "dry_run не должен писать в базу"
+    committed = iiko_sync.import_history_from_iiko(
+        engine, date(2026, 10, 20), date(2026, 10, 20), dry_run=False,
+        client_factory=factory(fake))
+    assert committed["stats"]["created"] == 1, committed["stats"]
+    with engine.connect() as connection:
+        link = connection.execute(text("""
+            SELECT l.iiko_shift_id, s.source FROM iiko_shift_links l
+            JOIN schedule s ON s.shift_id = l.schedule_id
+            WHERE l.iiko_shift_id = 'iiko-hist'
+        """)).mappings().first()
+    assert link and link["source"] == "iiko"
+    print("  ok: импорт считает статистику в dry_run и пишет смены со связью")
+
+
+def main() -> int:
+    print("iiko_sync self-test")
+    with database() as engine:
+        test_password_encryption(engine)
+    test_day_mode_and_fallback()
+    test_shift_window()
+    with database() as engine:
+        test_push_protects_foreign_shifts(engine)
+    with database() as engine:
+        test_push_create_uses_type_window(engine)
+    with database() as engine:
+        test_orphan_links_purged_before_adoption(engine)
+    with database() as engine:
+        test_disabled_module_makes_no_calls(engine)
+    with database() as engine:
+        test_schema_idempotent(engine)
+    with database() as engine:
+        test_mapping_and_auto_suggest(engine)
+    with database() as engine:
+        test_import_dry_run_and_commit(engine)
+    print("Все проверки пройдены.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -32,6 +32,7 @@
   <script src="/static/app.js?v={{ static_version }}" defer></script>
   <script src="/static/pwa-install.js?v={{ static_version }}" defer></script>
   <script src="/static/chat.js?v={{ static_version }}" defer></script>
+<script src="/static/iiko.js?v={{ static_version }}" defer></script>
   <script src="/static/touch.js?v={{ static_version }}" defer></script>
   {# Анимированный фон для режима Liquid Glass (масляные разводы). Рисует только
      при data-glass="on"; обычный вид не трогает. #}
@@ -826,9 +827,70 @@
           <p class="stories-admin-status" id="stories-admin-status" role="status"></p>
           <div class="stories-admin-list" id="stories-admin-list"></div>
         </section>
+              {% elif module.code == 'iiko_sync' %}
+        <section class="panel settings-panel" id="iiko-connection-panel">
+          <div class="panel-heading"><div><p class="eyebrow">ПОДКЛЮЧЕНИЕ</p><h3>Сервер iikoServer</h3></div><span class="panel-index" id="iiko-state">—</span></div>
+          <p class="settings-hint">Модуль по умолчанию выключен: пока он не включён, Crew Desk работает автономно и не обращается к iiko. Пароль хранится в зашифрованном виде и никогда не возвращается в интерфейс.</p>
+          <form class="template-form" id="iiko-config-form">
+            <label class="setting-row"><span><strong>URL сервера</strong><small>Адрес до /resto</small></span><input name="server_url" placeholder="https://host:443/resto" autocomplete="off" spellcheck="false"></label>
+            <label class="setting-row"><span><strong>Логин</strong><small>Учётная запись iikoOffice</small></span><input name="login" autocomplete="off" spellcheck="false"></label>
+            <label class="setting-row"><span><strong>Пароль</strong><small>Пустое поле — оставить сохранённый</small></span><input name="password" type="password" autocomplete="new-password" placeholder="••••••••"></label>
+            <label class="setting-row"><span><strong>Подразделение</strong><small>Куда пишется график (из списка после проверки связи)</small></span><select name="department_id" id="iiko-department"></select></label>
+            <label class="module-setting"><span><strong>Автосинхронизация при правках календаря</strong><small>Отправлять затронутые смены сразу после сохранения графика</small></span><input type="checkbox" name="auto_sync"><i></i></label>
+            <p class="template-form-error" id="iiko-config-error" role="alert" hidden></p>
+            <div class="template-form-actions">
+              <button class="button button-primary" type="submit">Сохранить</button>
+              <button class="button button-quiet" type="button" id="iiko-test">Проверить подключение</button>
+              <button class="button button-quiet" type="button" id="iiko-dicts">Обновить справочники</button>
+            </div>
+          </form>
+          <p class="account-note" id="iiko-config-note" role="status"></p>
+          <div class="iiko-match" id="iiko-match"></div>
+        </section>
+        <section class="panel settings-panel" id="iiko-mapping-panel">
+          <div class="panel-heading"><div><p class="eyebrow">МАТРИЦА</p><h3>Сопоставление смен</h3></div><span class="panel-index" id="iiko-mapping-count">—</span></div>
+          <p class="settings-hint">Шаблон Crew Desk + режим дня → тип смены iiko. «2/2» — парный тариф, «Одиночная» — solo, «Любой» — без разбивки (пересмены, УТР/ПЕР/СОБР). Время смены в iiko берётся из типа смены, а не из графика.</p>
+          <div class="section-heading-inline"><p class="settings-hint">Смена без пары в матрице не отправляется в iiko и никогда не удаляется из него.</p><button class="button button-quiet" type="button" id="iiko-mapping-auto">Авто-подбор</button></div>
+          <div class="iiko-mapping-list" id="iiko-mapping-list"></div>
+          <p class="template-form-error" id="iiko-mapping-error" role="alert" hidden></p>
+          <div class="template-form-actions"><button class="button button-primary" type="button" id="iiko-mapping-save">Сохранить маппинг</button></div>
+          <p class="account-note" id="iiko-mapping-note" role="status"></p>
+        </section>
+        <section class="panel settings-panel" id="iiko-sync-panel">
+          <div class="panel-heading"><div><p class="eyebrow">ОТПРАВКА</p><h3>Crew Desk → iiko</h3></div><span class="panel-index" id="iiko-error-count">—</span></div>
+          <p class="settings-hint">Период отправки. «Предпросмотр» считает операции, но ничего не меняет ни в iiko, ни в базе.</p>
+          <div class="iiko-grid">
+            <label class="setting-row"><span><strong>С</strong></span><input type="date" id="iiko-push-from"></label>
+            <label class="setting-row"><span><strong>По</strong></span><input type="date" id="iiko-push-to"></label>
+          </div>
+          <div class="template-form-actions">
+            <button class="button button-quiet" type="button" id="iiko-push-preview">Предпросмотр</button>
+            <button class="button button-primary" type="button" id="iiko-push-run">Синхронизировать с iiko</button>
+            <button class="button button-quiet" type="button" id="iiko-retry" hidden>Повторить ошибки</button>
+          </div>
+          <div class="panel-heading iiko-subheading"><div><p class="eyebrow">ИМПОРТ</p><h3>iiko → Crew Desk</h3></div></div>
+          <p class="settings-hint">Разовый перенос истории за период. По умолчанию существующие смены не перезаписываются.</p>
+          <div class="iiko-grid">
+            <label class="setting-row"><span><strong>С</strong></span><input type="date" id="iiko-import-from"></label>
+            <label class="setting-row"><span><strong>По</strong></span><input type="date" id="iiko-import-to"></label>
+          </div>
+          <label class="checkbox-row"><input type="checkbox" id="iiko-import-keep" checked><span>Не перезаписывать существующие смены</span></label>
+          <div class="template-form-actions">
+            <button class="button button-quiet" type="button" id="iiko-import-preview">Предпросмотр</button>
+            <button class="button button-primary" type="button" id="iiko-import-run">Импортировать историю</button>
+          </div>
+          <p class="account-note" id="iiko-sync-note" role="status"></p>
+          <div class="iiko-result" id="iiko-sync-result"></div>
+        </section>
+        <section class="panel settings-panel" id="iiko-log-panel">
+          <div class="panel-heading"><div><p class="eyebrow">ЖУРНАЛ</p><h3>Операции синхронизации</h3></div><button class="button button-quiet" type="button" id="iiko-log-refresh">Обновить</button></div>
+          <p class="settings-hint">Последние 20 операций: справочники, отправка, импорт и ошибки сети.</p>
+          <div class="iiko-log" id="iiko-log"></div>
+        </section>
               {% else %}
                 <p class="settings-hint">Настройки этого модуля появятся позже. Пока доступно только включение и выключение раздела.</p>
               {% endif %}
+
             </section>{% endfor %}
           </div>
         </div>

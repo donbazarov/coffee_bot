@@ -40,6 +40,9 @@ const SHELL = [
   `/static/app.css?v=${VERSION}`,
   `/static/app.js?v=${VERSION}`,
   `/static/glass-bg.js?v=${VERSION}`,
+  // Синхронизация с iiko: интерфейс панели управления. Файл небольшой, и без
+  // него раздел в офлайне открывался бы пустым.
+  `/static/iiko.js?v=${VERSION}`,
   '/static/icons/logo.svg',
   // 3D-витрина наград: без бандла model-viewer и медали вкладка «Развитие»
   // в офлайне осталась бы с пустым местом вместо медали.
