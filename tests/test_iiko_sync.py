@@ -15,7 +15,9 @@
    достаются обычным бариста, `ВЫХ`/`СОБР`/`УТР/ПЕР` подбираются по маркерам;
 8. `role_id` типа смены из истории (`iiko_schedule_types_cache.role_id`) имеет
    приоритет в авто-подборе: типы с одинаковыми полями, но разными `role_id`,
-   расходятся строго по своим должностям.
+   расходятся строго по своим должностям;
+9. точечное обновление должностей (`sync_employees_roles`) меняет только
+   `users.iiko_*` и `iiko_roles_cache`, не задевая типы смен и матрицу.
 """
 
 from __future__ import annotations
@@ -99,6 +101,9 @@ class FakeIikoClient:
     """Мок iikoServer: отдаёт заданное расписание и считает вызовы записи."""
 
     remote: list[dict] = []
+    # Справочники для точечной синхронизации должностей (`sync_employees_roles`).
+    roles: list[dict] = []
+    employees: list[dict] = []
 
     def __init__(self, settings):
         self.settings = settings
@@ -112,6 +117,14 @@ class FakeIikoClient:
 
     def __exit__(self, *info):
         return False
+
+    def get_roles(self):
+        self.calls += 1
+        return list(self.roles)
+
+    def get_employees(self):
+        self.calls += 1
+        return list(self.employees)
 
     def get_schedule(self, date_from, date_to):
         self.calls += 1
@@ -484,6 +497,76 @@ def test_mapping_and_auto_suggest(engine):
     print("  ok: матрица сохраняется/удаляется, авто-подбор работает")
 
 
+def test_sync_employees_roles(engine):
+    """Смена `mainRoleId` в iiko обновляет должность и не трогает смены/матрицу."""
+    seed(engine)
+    fake = FakeIikoClient({})
+    fake.roles = [
+        {"id": "role-1", "code": "BAR", "name": "Бариста"},
+        {"id": "role-2", "code": "MGR", "name": "Менеджер"},
+    ]
+    fake.employees = [
+        {"id": "emp-1", "cardNumber": "101", "mainRoleId": "role-1", "deleted": False},
+        {"id": "emp-2", "cardNumber": "102", "mainRoleId": "role-1", "deleted": False},
+        {"id": "emp-3", "cardNumber": "103", "mainRoleId": "role-1", "deleted": False},
+    ]
+    first = iiko_sync.sync_employees_roles(engine, client_factory=factory(fake))
+    assert first["ok"] is True
+    assert first["matched"] == 3, first
+    assert first["updated"] == 0, "должности не менялись — переписывать нечего"
+    assert not first["unmatched"], first["unmatched"]
+    # Снимок таблиц, которые точечная синхронизация трогать не должна.
+    with engine.connect() as connection:
+        mapping_before = [tuple(row) for row in connection.execute(text("""
+            SELECT template_id, day_mode, iiko_role_id, iiko_schedule_type_id
+            FROM iiko_shift_mapping ORDER BY template_id, day_mode
+        """)).all()]
+        types_before = [tuple(row) for row in connection.execute(text("""
+            SELECT id, code, name, start_time, length_minutes, tariff, comment, role_id
+            FROM iiko_schedule_types_cache ORDER BY id
+        """)).all()]
+    # Одному сотруднику в iiko сменили основную должность (ставку).
+    fake.employees[0]["mainRoleId"] = "role-2"
+    second = iiko_sync.sync_employees_roles(engine, client_factory=factory(fake))
+    assert second["matched"] == 3, second
+    assert second["updated"] == 1, second
+    with engine.connect() as connection:
+        user = connection.execute(text("""
+            SELECT iiko_uuid, iiko_role_id, iiko_role_name FROM users WHERE id = 1
+        """)).mappings().first()
+        mapping_after = [tuple(row) for row in connection.execute(text("""
+            SELECT template_id, day_mode, iiko_role_id, iiko_schedule_type_id
+            FROM iiko_shift_mapping ORDER BY template_id, day_mode
+        """)).all()]
+        types_after = [tuple(row) for row in connection.execute(text("""
+            SELECT id, code, name, start_time, length_minutes, tariff, comment, role_id
+            FROM iiko_schedule_types_cache ORDER BY id
+        """)).all()]
+        role_name = connection.execute(text(
+            "SELECT name FROM iiko_roles_cache WHERE id = 'role-2'"
+        )).scalar_one_or_none()
+        logged = connection.execute(text("""
+            SELECT COUNT(*) FROM iiko_sync_log
+            WHERE direction = 'dict' AND action = 'sync-employees'
+        """)).scalar_one()
+    assert user["iiko_uuid"] == "emp-1", user
+    assert user["iiko_role_id"] == "role-2", user
+    assert user["iiko_role_name"] == "Менеджер", user
+    assert mapping_after == mapping_before, "матрицу сопоставления трогать нельзя"
+    assert types_after == types_before, "кэш типов смен трогать нельзя"
+    assert role_name == "Менеджер", "новая должность должна попасть в кэш ролей"
+    assert int(logged) >= 2, logged
+    # Карточки сотрудника в iiko больше нет — связь не рвём, он просто в unmatched.
+    fake.employees.pop()
+    third = iiko_sync.sync_employees_roles(engine, client_factory=factory(fake))
+    assert [item["iiko_id"] for item in third["unmatched"]] == [103], third["unmatched"]
+    assert third["matched"] == 2, third
+    with engine.connect() as connection:
+        uuid = connection.execute(text("SELECT iiko_uuid FROM users WHERE id = 3")).scalar_one()
+    assert uuid == "emp-3", "несовпадение по cardNumber не должно обнулять связь"
+    print("  ok: точечная синхронизация должностей не задевает смены и матрицу")
+
+
 # Шаблон утренней смены в том виде, в каком его отдаёт `mapping_view`.
 MORNING_TEMPLATE = {
     "id": 1, "name": "УЯ Утро", "point": "uya", "start_time": "07:00",
@@ -688,6 +771,8 @@ def main() -> int:
         test_disabled_module_makes_no_calls(engine)
     with database() as engine:
         test_schema_idempotent(engine)
+    with database() as engine:
+        test_sync_employees_roles(engine)
     test_auto_suggest_role_isolation()
     with database() as engine:
         test_mapping_and_auto_suggest(engine)

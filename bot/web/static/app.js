@@ -1592,6 +1592,10 @@ function renderUsers(users) {
   const list = document.querySelector('#user-list');
   const count = document.querySelector('#team-count');
   if (!list || !count) return;
+  // Должность в iiko — только при включённом модуле `iiko_sync`: при выключенном
+  // раздел «Команда» рендерится точно так же, как до появления модуля.
+  const iikoEnabled = Boolean(modulesState.iiko_sync?.enabled);
+  list.classList.toggle('has-iiko', iikoEnabled);
   const activeCount = users.filter((user) => user.is_active).length;
   const pendingCount = users.filter((user) => user.access_pending).length;
   count.textContent = `${activeCount} активных · ${pendingCount} ожидают · ${users.length} всего`;
@@ -1611,15 +1615,41 @@ function renderUsers(users) {
       : `Уровень ${Number(user.access_level || 0)}`
         + (roles.length > 1 ? ` · должностей: ${roles.length}` : '')
         + (roles.length && !user.role_active ? ' · все отключены' : '');
+    // Основная должность в iiko: название из карточки iiko, а если Iiko ID задан,
+    // но карточка не найдена — приглушённая пометка «не связан».
+    const iikoRoleHtml = !iikoEnabled ? ''
+      : user.iiko_role_name
+        ? `<span class="user-detail user-iiko-role" title="Основная должность в iiko">iiko: ${escapeHtml(user.iiko_role_name)}</span>`
+        : user.iiko_id && !user.iiko_linked
+          ? '<span class="user-detail user-iiko-role is-unlinked" title="Основная должность в iiko">iiko: не связан</span>'
+          : '';
     return `
     <article class="user-row ${user.is_active ? '' : 'is-inactive'} ${user.access_pending ? 'is-pending' : ''}" data-user-id="${user.id}">
       <div class="user-person"><span class="user-avatar">${avatarMarkup(user.id, user.avatar_rev, shown)}</span><strong title="${escapeHtml(shown)}">${escapeHtml(shown)}</strong></div>
       <span class="user-detail user-iiko">${user.iiko_id ? `Iiko ${escapeHtml(user.iiko_id)}` : 'Iiko не указан'}</span>
       <span class="user-detail user-telegram">${user.telegram_username ? `@${escapeHtml(user.telegram_username)}` : 'Telegram не привязан'}</span>
       <span class="user-detail user-role">${roleTitleHtml}<small class="user-role-level">${escapeHtml(levelBadge)}</small></span>
-      <span class="user-detail user-code">${user.access_code ? `Код ${escapeHtml(user.access_code)}` : 'Кода нет'}</span>
+      <span class="user-detail user-code">${user.access_code ? `Код ${escapeHtml(user.access_code)}` : 'Кода нет'}</span>${iikoRoleHtml}
       <div class="user-actions"><button class="user-edit" type="button" data-rotate-code>Новый код</button><button class="user-edit" type="button" data-edit>Изменить</button><button class="user-toggle ${user.is_active ? 'is-active' : ''}" type="button" data-active="${user.is_active ? 'true' : 'false'}" ${user.access_pending ? 'disabled title="Сначала назначьте должность через редактирование"' : ''}>${user.is_active ? 'Активен' : user.access_pending ? 'Ожидает должность' : 'Выдать доступ'}</button></div>
     </article>`; }).join('');
+}
+
+/* Синхронизация должностей сотрудников из iiko (`POST /api/iiko/sync-employees`).
+   Кнопка живёт в шапке «Команды» и видна только при включённом модуле. */
+async function syncIikoEmployees(button) {
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  try {
+    const result = await api('/api/iiko/sync-employees', { method: 'POST' });
+    await loadUsers();
+    const unmatched = (result.unmatched || []).length;
+    showToast(`Должности iiko обновлены: связано ${Number(result.matched || 0)}, изменилось ${Number(result.updated || 0)}`
+      + (unmatched ? ` · не найдено в iiko: ${unmatched}` : ''));
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function loadUsers() {
@@ -1674,6 +1704,10 @@ function setTeamTab(tab) {
   if (workload) workload.hidden = tab !== 'workload';
   const addButton = document.querySelector('#add-user-button');
   if (addButton) addButton.hidden = tab === 'workload';
+  // Кнопка синхронизации должностей: только при включённом модуле `iiko_sync`
+  // и только на вкладке «Доступ и роли» (в «Расчёте часов» ей нечего делать).
+  const syncButton = document.querySelector('#sync-iiko-employees-button');
+  if (syncButton) syncButton.hidden = tab === 'workload' || !modulesState.iiko_sync?.enabled;
   if (tab === 'workload') loadWorkload();
 }
 
@@ -2455,6 +2489,14 @@ function applyModuleVisibility() {
   const tasksWidget = document.querySelector('#tasks-widget');
   if (tasksWidget && modulesState.tasks) tasksWidget.hidden = !modulesState.tasks.enabled;
   if (summary && modulesState.calendar) summary.hidden = !modulesState.calendar.enabled;
+  // «Команда» получает кнопку «Обновить должности iiko» и должность сотрудника в
+  // iiko только при включённом модуле `iiko_sync` — иначе раздел как раньше.
+  const iikoSyncButton = document.querySelector('#sync-iiko-employees-button');
+  if (iikoSyncButton) {
+    const workloadActive = Boolean(document.querySelector('#team-view [data-team-tab="workload"].is-selected'));
+    iikoSyncButton.hidden = !modulesState.iiko_sync?.enabled || workloadActive;
+  }
+  if (userRecords.length) renderUsers(userRecords);
 }
 
 async function loadModules() {
@@ -11319,6 +11361,16 @@ function setupDashboard() {
     document.querySelector('#user-dialog-kicker').textContent = user ? 'УЧЁТНАЯ ЗАПИСЬ' : 'НОВАЯ ЗАПИСЬ';
     document.querySelector('#user-dialog-title').textContent = user ? 'Изменить сотрудника' : 'Сотрудник';
     document.querySelector('#user-form-submit').textContent = user ? 'Сохранить' : 'Добавить';
+    // Текущая должность в iiko (read-only) — только при включённом модуле и только
+    // для существующего сотрудника: при правке карты сразу видно статус привязки.
+    const iikoNote = document.querySelector('#user-dialog-iiko-role');
+    if (iikoNote) {
+      const showIiko = Boolean(user && modulesState.iiko_sync?.enabled);
+      iikoNote.hidden = !showIiko;
+      iikoNote.textContent = !showIiko ? ''
+        : 'Основная должность в iiko: ' + (user.iiko_role_name
+          || (user.iiko_id ? (user.iiko_linked ? '—' : 'не связан') : 'не задана'));
+    }
     // Выбор должностей строится из справочника: подгружаем его, если панель
     // «Должности и допуски» ещё не открывали в этой сессии.
     if (!rolesState.roles.length) await loadRoles();
@@ -11337,6 +11389,8 @@ function setupDashboard() {
     dialog.showModal();
   };
   document.querySelector('#add-user-button')?.addEventListener('click', () => setDialogMode());
+  document.querySelector('#sync-iiko-employees-button')
+    ?.addEventListener('click', (event) => syncIikoEmployees(event.currentTarget));
   // Пометка «основная» переезжает на первую выбранную должность (порядок справочника).
   document.querySelector('#user-form-roles')?.addEventListener('change', markPrimaryRole);
   document.querySelectorAll('#user-dialog .dialog-close').forEach((button) => button.addEventListener('click', () => dialog?.close()));

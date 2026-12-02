@@ -121,7 +121,7 @@
 | Бренд и точки присутствия | `work_points.py` + `/api/settings/main`, `/api/points*` + `control-view` (вкладка «Основное»); код точки — канон в `shift_types.point`/`web_shift_templates.point`/`evaluations.shift_point`/`drink_descriptions.point` и в таблицах ТО (`equipment_units`/`location_stock`/`maintenance_logs`/`maintenance_responsibles`), фронт резолвит код/alias через `pointsState` |
 | Истории гостей | `stories_service.py` + `/stories/api/*` + `static/stories/` |
 | Единый личный календарь (ICS) | `calendar_feed.py` + `/api/calendar/feed-link\|reset`, `/calendar/feed/{token}.ics`, `/api/announcements/feed-link`, `/announcements/feed/{token}.ics`, `/api/calendar/reminders`; токены и эпоха сброса — `auth.py` |
-| Синхронизация с iiko | `iiko_sync.py` (домен) + `iiko_client.py` (транспорт) + `/api/iiko/*` + раздел панели «Синхронизация iiko» (`static/iiko.js`); опциональный модуль, по умолчанию выключен |
+| Синхронизация с iiko | `iiko_sync.py` (домен) + `iiko_client.py` (транспорт) + `/api/iiko/*` + раздел панели «Синхронизация iiko» (`static/iiko.js`); опциональный модуль, по умолчанию выключен. Быстрое обновление должностей — кнопка «Обновить должности iiko» в «Команде» (`POST /api/iiko/sync-employees` → `sync_employees_roles`, только роли и карточки) |
 
 ## Соглашения
 

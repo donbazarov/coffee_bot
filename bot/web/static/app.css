@@ -391,6 +391,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .user-role { color: var(--accent); }
 .user-role-level { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
 .user-actions { display: flex; justify-self: end; gap: 6px; }
+/* Модуль `iiko_sync` включён: в карточке сотрудника появляется шестой блок —
+   основная должность в iiko. Треки сетки переопределены только в этом
+   состоянии: при выключенном модуле разметка и вёрстка прежние. */
+.user-list.has-iiko .user-row { grid-template-columns: minmax(140px, 1.2fr) minmax(82px, .65fr) minmax(90px, .75fr) minmax(86px, .7fr) minmax(96px, .8fr) minmax(86px, .7fr) 150px; }
+.user-iiko-role { color: var(--muted); }
+.user-iiko-role.is-unlinked { color: var(--dim); }
+.team-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.user-dialog-note { margin: -6px 0 12px; color: var(--dim); font-size: 11px; line-height: 1.5; }
 .user-edit { padding: 6px 8px; border: 1px solid var(--line); background: transparent; color: var(--text-soft); font-size: 10px; cursor: pointer; }
 .user-edit:hover { border-color: var(--line-strong); color: var(--text); }
 .user-toggle { justify-self: end; padding: 6px 9px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 10px; cursor: pointer; }
@@ -423,6 +431,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 @media (max-width: 1080px) {
   .main-area { padding-inline: 24px; }
   .user-row { grid-template-columns: minmax(130px, 1fr) minmax(77px, .65fr) minmax(80px, .7fr) minmax(80px, .7fr) 150px; }
+  .user-list.has-iiko .user-row { grid-template-columns: minmax(130px, 1fr) minmax(77px, .65fr) minmax(80px, .7fr) minmax(96px, .8fr) minmax(80px, .7fr) 150px; }
   .user-telegram { display: none; }
 }
 @media (max-width: 760px) {
@@ -450,7 +459,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .section-heading > :only-child { margin-left: 0; }
   #team-view .section-heading { flex-direction: row; align-items: end; }
   #team-view .section-heading h2 { font-size: 25px; }
-  #add-user-button { min-height: 36px; padding-inline: 10px; font-size: 11px; }
+  #add-user-button, #sync-iiko-employees-button { min-height: 36px; padding-inline: 10px; font-size: 11px; }
   .review-row { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; min-height: 65px; padding: 8px 0; }
   .review-person { grid-column: 1; }
   .review-meta { grid-column: 1; grid-row: 2; }
@@ -479,6 +488,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .user-role { grid-column: 1; grid-row: 2; padding-left: 42px; }
   .user-iiko, .user-telegram { display: none; }
   .user-actions { grid-column: 2; grid-row: 1 / span 2; flex-direction: column; align-items: stretch; }
+  /* Должность в iiko — третьей строкой карточки (модуль `iiko_sync` включён),
+     «Код» уезжает ниже, чтобы блоки не наезжали друг на друга. */
+  .user-list.has-iiko .user-row { grid-template-columns: minmax(0,1fr) auto; }
+  .user-list.has-iiko .user-iiko-role { grid-column: 1; grid-row: 3; padding-left: 42px; }
+  .user-list.has-iiko .user-code { grid-column: 1; grid-row: 4; }
   .user-edit, .user-toggle { padding: 5px 7px; font-size: 9px; }
   .team-summary { font-size: 11px; }
   .team-summary-note { font-size: 8px; }

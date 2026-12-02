@@ -1576,6 +1576,7 @@ def list_users(_: dict[str, Any] = Depends(require_permission("admin"))):
         users = connection.execute(text("""
             SELECT u.id, u.name, u.display_name, u.avatar_rev, u.iiko_id, u.telegram_username,
                    u.role, u.is_active, u.telegram_id, u.access_code,
+                   u.iiko_uuid, u.iiko_role_name,
                    COALESCE(r.title, u.role) AS role_title
             FROM users u
             LEFT JOIN role_access_config r ON r.role_key = u.role
@@ -1594,6 +1595,10 @@ def list_users(_: dict[str, Any] = Depends(require_permission("admin"))):
                       "is_active": key in access_roles.role_keys()}]
         result.append({
             **dict(user),
+            # Должность в iiko (модуль `iiko_sync`): название — для карточки в
+            # «Команде», `iiko_linked` — связан ли сотрудник с карточкой iiko.
+            "iiko_role_name": user["iiko_role_name"] or "",
+            "iiko_linked": bool(user["iiko_uuid"]),
             "roles": roles,
             "role_name": roles[0]["title"] if roles else role_names.get(user["role"], user["role"]),
             "access_level": max((item["level"] for item in roles), default=0),

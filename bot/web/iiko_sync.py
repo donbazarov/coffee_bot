@@ -1265,6 +1265,80 @@ def sync_dictionaries(engine: Engine,
             "schedule_types": len(schedule_types)}
 
 
+def sync_employees_roles(engine: Engine,
+                         client_factory: Callable[[dict[str, str]], Any] = client_for
+                         ) -> dict[str, Any]:
+    """Точечное обновление должностей сотрудников (кнопка в разделе «Команда»).
+
+    Делает **два** запроса к iiko — `get_roles` и `get_employees`: подразделения,
+    типы смен, 90-дневную историю должностей типов и матрицу сопоставления
+    (`iiko_shift_mapping`) не трогает, поэтому дешевле и безопаснее полного
+    `sync_dictionaries` и годится для правки «одному сотруднику сменили ставку».
+
+    Соответствие — `users.iiko_id` == `cardNumber` карточки iiko; по сотруднику
+    обновляются `iiko_uuid`, `iiko_role_id` и `iiko_role_name`. Сотрудник, чьей
+    карточки больше нет среди активных в iiko, просто попадает в `unmatched`:
+    его связь не обнуляется, чтобы не сломать отправку смен.
+    """
+    settings = require_connection(engine)
+    with client_factory(settings) as client:
+        roles = client.get_roles()
+        employees = client.get_employees()
+
+    roles_by_id = {str(role["id"]): role for role in roles}
+    by_card = {str(employee.get("cardNumber") or "").strip(): employee
+               for employee in employees
+               if employee.get("cardNumber") and not employee.get("deleted")}
+    matched = 0
+    updated = 0
+    unmatched: list[dict[str, Any]] = []
+
+    with engine.begin() as connection:
+        # Кэш ролей дополняем/освежаем, но не чистим: на его id ссылается матрица
+        # сопоставления, и удаление строки ломало бы уже настроенные пары.
+        for role in roles:
+            connection.execute(text("""
+                INSERT INTO iiko_roles_cache (id, code, name, updated_at)
+                VALUES (:id, :code, :name, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET code = excluded.code, name = excluded.name,
+                                              updated_at = CURRENT_TIMESTAMP
+            """), {"id": str(role["id"]), "code": role.get("code") or "",
+                   "name": role.get("name") or ""})
+        rows = connection.execute(text("""
+            SELECT id, COALESCE(display_name, name) AS name, iiko_id, iiko_uuid,
+                   iiko_role_id, iiko_role_name
+            FROM users WHERE is_active = 1 AND iiko_id IS NOT NULL
+            ORDER BY name COLLATE NOCASE
+        """)).mappings().all()
+        for user in rows:
+            employee = by_card.get(str(user["iiko_id"]).strip())
+            if not employee:
+                unmatched.append({"id": int(user["id"]), "name": user["name"],
+                                  "iiko_id": user["iiko_id"]})
+                continue
+            matched += 1
+            uuid = str(employee["id"])
+            role_id = str(employee.get("mainRoleId") or "")
+            role_name = (roles_by_id.get(role_id) or {}).get("name") or ""
+            if uuid != str(user["iiko_uuid"] or "") \
+                    or role_id != str(user["iiko_role_id"] or ""):
+                updated += 1
+            connection.execute(text("""
+                UPDATE users SET iiko_uuid = :uuid, iiko_role_id = :role_id,
+                                 iiko_role_name = :role_name
+                WHERE id = :id
+            """), {"uuid": uuid, "role_id": role_id, "role_name": role_name,
+                   "id": int(user["id"])})
+
+    status = "ok" if not unmatched else "partial"
+    log_entry(engine, "dict", "sync-employees", status, {
+        "roles": len(roles), "employees": len(employees),
+        "matched": matched, "updated": updated, "unmatched": len(unmatched),
+    })
+    return {"ok": True, "matched": matched, "updated": updated,
+            "unmatched": unmatched}
+
+
 def _drop_missing(connection: Any, table: str, keep_ids: list[str]) -> None:
     """Убирает из кэша записи, которых больше нет в iiko."""
     if not keep_ids:
@@ -1913,6 +1987,24 @@ def sync_dictionaries_route(_: dict[str, Any] = Depends(require_permission_csrf(
 
 
 # --- матрица сопоставления -------------------------------------------------- #
+
+@router.post("/sync-employees")
+def sync_employees_route(_: dict[str, Any] = Depends(require_permission_csrf("admin"))
+                         ) -> dict[str, Any]:
+    """Точечное обновление должностей сотрудников — кнопка в разделе «Команда».
+
+    Права — как у правки сотрудника (`POST`/`PATCH /api/users`): должность в iiko
+    видит и обновляет тот же круг, кто ведёт команду.
+    """
+    _ensure_enabled()
+    try:
+        return sync_employees_roles(engine)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except IikoApiError as error:
+        log_entry(engine, "dict", "sync-employees", "error", str(error)[:400])
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
 
 @router.get("/mapping")
 def get_mapping(_: dict[str, Any] = Depends(require_permission("admin"))) -> dict[str, Any]:
