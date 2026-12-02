@@ -21,6 +21,7 @@ import os
 import sys
 import tempfile
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -205,6 +206,28 @@ def test_accept_header_matches_text_plain():
     # auth → роли → logout: все три запроса с одним и тем же Accept.
     assert len(seen) == 3, seen
     print("  ok: Accept = '*/*' — text/plain от /api/auth не даёт 406")
+
+
+def test_departments_xml_shape():
+    """Подразделения приходят как <corporateItemDto>, корпорации/юрлица отсекаются."""
+    xml = """<corporateItemDtoes>
+        <corporateItemDto><id>root</id><name>Корпорация</name><type>CORPORATION</type></corporateItemDto>
+        <corporateItemDto><id>dep-1</id><name>Нефть</name><code>NEFT</code><type>DEPARTMENT</type></corporateItemDto>
+        <corporateItemDto><id>dep-2</id><name>Декабристов</name><type>DEPARTMENT</type></corporateItemDto>
+        <corporateItemDto><id>dep-3</id><name></name><type>DEPARTMENT</type></corporateItemDto>
+    </corporateItemDtoes>"""
+    client = iiko_client.IikoServerClient("https://iiko.example/resto", "login", "pw")
+    client._get_xml = lambda *args, **kwargs: ET.fromstring(xml)
+    departments = client.get_departments()
+    assert [item["id"] for item in departments] == ["dep-1", "dep-2"], departments
+    assert departments[0]["code"] == "NEFT"
+    assert departments[0]["type"] == "DEPARTMENT"
+    # Старый формат <department> и ответ без type: отдаём всё с id и name.
+    legacy = ("<departments><department><id>d1</id><name>Точка</name></department>"
+              "<department><id></id><name>Без id</name></department></departments>")
+    client._get_xml = lambda *args, **kwargs: ET.fromstring(legacy)
+    assert [item["id"] for item in client.get_departments()] == ["d1"]
+    print("  ok: подразделения парсятся из corporateItemDto и фильтруются по type")
 
 
 def test_push_protects_foreign_shifts(engine):
@@ -462,6 +485,7 @@ def main() -> int:
     test_day_mode_and_fallback()
     test_shift_window()
     test_accept_header_matches_text_plain()
+    test_departments_xml_shape()
     with database() as engine:
         test_push_protects_foreign_shifts(engine)
     with database() as engine:

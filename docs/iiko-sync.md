@@ -68,6 +68,9 @@ with IikoServerClient(server_url, login, password) as client:
   `Accept: application/xml` отвечают `406 Not Acceptable`, поэтому формат не
   ограничивается (XML-эндпоинты всё равно возвращают XML);
 * ответы — XML (разбираются `xml.etree.ElementTree`);
+* подразделения приходят как `<corporateItemDto>` (`id`, `name`, `code`, `type`)
+  внутри `<corporateItemDtoes>`; в ответе есть ещё корпорации и юрлица, поэтому
+  в выпадающий список попадают только записи `type == "DEPARTMENT"`;
 * запись расписания — `POST` с `Content-Type: application/xml; charset=utf-8`
   и телом `<schedule>…</schedule>`;
 * ошибки HTTP 4xx/5xx, таймауты и не-XML ответы превращаются в `IikoApiError`

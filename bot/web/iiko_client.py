@@ -101,13 +101,32 @@ class IikoServerClient:
     # --- чтение справочников ----------------------------------------------- #
 
     def get_departments(self) -> list[dict[str, Any]]:
+        """Подразделения корпорации.
+
+        iikoServer отдаёт их как `<corporateItemDto>` внутри `<corporateItemDtoes>`
+        (в старых сборках — тег `<department>`), причём в списке лежат ещё
+        корневые корпорации и юрлица. Берём только записи
+        `type == "DEPARTMENT"`, а если типа в ответе нет вовсе — все элементы с
+        непустыми `id` и `name`.
+        """
         root = self._get_xml("/api/corporation/departments")
-        return [
-            {"id": _text(item, "id"), "code": _text(item, "code"),
-             "name": _text(item, "name"), "deleted": _bool(_text(item, "deleted"))}
-            for item in _items(root, "department")
-            if _text(item, "id")
-        ]
+        items = _items(root, "corporateItemDto") or _items(root, "department")
+        departments: list[dict[str, Any]] = []
+        for item in items:
+            item_id = _text(item, "id")
+            name = _text(item, "name")
+            if not item_id or not name:
+                continue
+            departments.append({
+                "id": item_id,
+                "name": name,
+                "code": _text(item, "code"),
+                "type": _text(item, "type"),
+                "deleted": _bool(_text(item, "deleted")),
+            })
+        typed = [item for item in departments
+                 if str(item["type"]).strip().upper() == "DEPARTMENT"]
+        return typed or departments
 
     def get_employees(self) -> list[dict[str, Any]]:
         root = self._get_xml("/api/employees")
