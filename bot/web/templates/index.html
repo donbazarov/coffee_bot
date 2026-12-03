@@ -910,8 +910,7 @@
         {% endif %}
       </section>
 
-      {% if 'admin' in allowed %}
-      {% if modules['team'].enabled %}
+      {% if 'admin' in allowed and modules['team'].enabled %}
       <section class="view" id="team-view" hidden>
         <div class="section-heading"><div class="team-heading-actions"><button type="button" class="button button-primary" id="add-user-button"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg> Добавить сотрудника</button><button type="button" class="button button-quiet" id="sync-iiko-employees-button" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg> Обновить должности iiko</button></div></div>
         <div class="theme-switch team-tabs" role="group" aria-label="Разделы команды">
@@ -964,7 +963,7 @@
       </section>
       {% endif %}
 
-      {% if modules['analytics'].enabled %}
+      {% if 'analytics' in allowed and modules['analytics'].enabled %}
       <section class="view" id="analytics-view" hidden>
         <div class="theme-switch analytics-tabs" role="group" aria-label="Разделы аналитики">
           <button type="button" data-analytics-tab="team" class="is-selected">Аналитика команды и качества</button>
@@ -1018,7 +1017,6 @@
           </section>
         </div>
       </section>
-      {% endif %}
       {% endif %}
 
       {# Статус сети уехал из шапки в футер отдельной строкой: на телефоне текст

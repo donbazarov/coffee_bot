@@ -23,6 +23,13 @@
   const CACHE_KEY_ANALYTICS_SHIFTS = cacheKeyFor('analytics-shifts');
   const CACHE_KEY_ANALYTICS_SHORTAGE = cacheKeyFor('analytics-shortage');
 
+  /* «Расчёт недостачи» стартует с прошлого месяца: недостача закрывается по
+     факту закрытого месяца, поэтому текущий по умолчанию обычно пуст. */
+  function previousMonthDate() {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  }
+
   const analyticsState = {
     days: 30,
     year: new Date().getFullYear(),
@@ -33,8 +40,8 @@
     // Вкладка «Расчёт недостачи» живёт своим курсором месяца: суммы недостач
     // вводятся руками, поэтому смена месяца не сбрасывает введённые значения.
     tab: 'team',
-    shortageYear: new Date().getFullYear(),
-    shortageMonth: new Date().getMonth() + 1,
+    shortageYear: previousMonthDate().getFullYear(),
+    shortageMonth: previousMonthDate().getMonth() + 1,
     shortage: null,
     shortageInputs: {},
   };
