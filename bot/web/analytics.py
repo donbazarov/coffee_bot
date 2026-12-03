@@ -5,7 +5,7 @@
 (`menu_drinks`) и графика смен (`schedule` + `shift_types`). Ничего не пишет —
 только читает.
 
-Три сводки, по одной на блок дашборда «Аналитика команды»:
+Сводки, по одной на блок дашборда «Аналитика команды»:
 
 1. **`team_overview`** — тепловая карта навыков: средний балл по веткам
    «Сенсорика», «Молоко», «Стандарты» для каждого активного сотрудника,
@@ -17,6 +17,10 @@
 
 3. **`shifts_report`** — выработка часов: факт по графику в разрезе точек УЯ/ДЕ
    и связка с качеством оценок за тот же месяц.
+
+4. **`shortage_distribution`** — доли смен сотрудников по точкам за месяц:
+   база для вкладки «Расчёт недостачи» (недостача точки распределяется
+   пропорционально сменам).
 
 JSON `raw_scores` парсится в Python, а не через SQLite-JSON1: так модуль
 работает на любой сборке SQLite и придерживается того же подхода, что и
@@ -51,6 +55,12 @@ ATTENTION_OVERLOAD = 1.3
 # Пороги «риска» напитка/параметра (по средней оценке).
 RISK_MEDIUM = 4.0
 RISK_LOW = 4.5
+
+# Названия месяцев для подписи периода (`period_label`) — с заглавной буквы.
+MONTH_NAMES = (
+    "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+    "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
+)
 
 
 def _clamp_days(days: Any) -> int:
@@ -408,6 +418,104 @@ def shifts_report(engine: Engine, year: int, month: int) -> dict[str, Any]:
             "projected_fact": stats["plan"].get("projected_fact"),
             "saturation": stats["saturation"],
         },
+    }
+
+
+# --- Доли смен и распределение недостачи по точкам --------------------------- #
+
+
+def shortage_distribution(engine: Engine, year: int, month: int) -> dict[str, Any]:
+    """Доли смен сотрудников по точкам за месяц — база для расчёта недостачи.
+
+    Для каждого сотрудника считаем, сколько смен он отработал на каждой точке,
+    и обе нормировки:
+
+    * `shares_on_point` — доля смен сотрудника среди всех смен точки
+      (`shifts_count / total_shifts_on_point`) — по ней распределяется недостача
+      точки между людьми;
+    * `shares_by_employee` — доля точки среди смен самого сотрудника
+      (`shifts_count / total_employee_shifts`) — для процентной подписи в строке.
+
+    Точки берутся из справочника `work_points` (без хардкода названий),
+    смена привязывается к точке через `shift_types.point`, к сотруднику — через
+    `schedule.iiko_id` ↔ `users.iiko_id` (как в `calendar_service`).
+
+    Делители всегда проверяются на ноль: при отсутствии смен доля равна `0`,
+    а не `NaN`.
+    """
+    first = date(year, month, 1)
+    last = date(year, month, _calendar.monthrange(year, month)[1])
+    points = work_points.active_points(engine)
+    active_codes = {point["code"] for point in points}
+
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT st.point AS point, u.id AS user_id,
+                   COALESCE(u.display_name, u.name) AS employee_name, u.role AS role
+            FROM schedule s
+            JOIN shift_types st ON st.id = s.shift_type_id
+            LEFT JOIN users u ON CAST(u.iiko_id AS TEXT) = s.iiko_id
+            WHERE s.shift_date >= :first AND s.shift_date <= :last
+              AND COALESCE(s.is_active, 1) = 1
+        """), {"first": first.isoformat(), "last": last.isoformat()}).mappings().all()
+
+    # employee_id → { point_code → смен }; имя/должность — из первой встреченной строки.
+    shifts: dict[int, dict[str, int]] = {}
+    names: dict[int, dict[str, Any]] = {}
+    point_totals: dict[str, int] = {code: 0 for code in active_codes}
+
+    for row in rows:
+        code = row["point"]
+        if code not in active_codes:
+            continue
+        # Знаменатель точки — все смены точки за месяц (в т.ч. без карточки сотрудника).
+        point_totals[code] += 1
+        if row["user_id"] is None:
+            continue
+        employee_id = int(row["user_id"])
+        shifts.setdefault(employee_id, {})[code] = shifts.get(employee_id, {}).get(code, 0) + 1
+        names.setdefault(employee_id, {"name": row["employee_name"], "role": row["role"]})
+
+    employees_out: list[dict[str, Any]] = []
+    for employee_id, by_point in shifts.items():
+        total_employee = sum(by_point.values())
+        shares_on_point: dict[str, float] = {}
+        shares_by_employee: dict[str, float] = {}
+        for point in points:
+            code = point["code"]
+            count = by_point.get(code, 0)
+            point_total = point_totals.get(code, 0)
+            shares_on_point[code] = round(count / point_total, 6) if point_total else 0.0
+            shares_by_employee[code] = round(count / total_employee, 6) if total_employee else 0.0
+        employee = names.get(employee_id, {})
+        employees_out.append({
+            "id": employee_id,
+            "name": employee.get("name") or "—",
+            "role": employee.get("role"),
+            "role_name": access_roles.title_of(employee.get("role")),
+            "shifts_by_point": by_point,
+            "total_shifts": total_employee,
+            "shares_on_point": shares_on_point,
+            "shares_by_employee": shares_by_employee,
+        })
+
+    employees_out.sort(key=lambda item: str(item["name"]).lower())
+
+    return {
+        "year": year,
+        "month": month,
+        "period_label": f"{MONTH_NAMES[month - 1]} {year}",
+        "points": [
+            {
+                "code": point["code"],
+                "title": point["title"],
+                "title_alias": point["title_alias"],
+                "color": point["color"],
+                "total_shifts": point_totals.get(point["code"], 0),
+            }
+            for point in points
+        ],
+        "employees": employees_out,
     }
 
 

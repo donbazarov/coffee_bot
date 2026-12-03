@@ -829,6 +829,7 @@ function renderEvaluationAnalytics(data) {
 const CACHE_KEY_ANALYTICS_TEAM = cacheKeyFor('analytics-team');
 const CACHE_KEY_ANALYTICS_DRINKS = cacheKeyFor('analytics-drinks');
 const CACHE_KEY_ANALYTICS_SHIFTS = cacheKeyFor('analytics-shifts');
+const CACHE_KEY_ANALYTICS_SHORTAGE = cacheKeyFor('analytics-shortage');
 
 const analyticsState = {
   days: 30,
@@ -837,6 +838,13 @@ const analyticsState = {
   team: null,
   drinks: null,
   shifts: null,
+  // Вкладка «Расчёт недостачи» живёт своим курсором месяца: суммы недостач
+  // вводятся руками, поэтому смена месяца не сбрасывает введённые значения.
+  tab: 'team',
+  shortageYear: new Date().getFullYear(),
+  shortageMonth: new Date().getMonth() + 1,
+  shortage: null,
+  shortageInputs: {},
 };
 
 const ANALYTICS_RISK_LABEL = { high: 'Высокий риск', medium: 'Средний риск', low: 'Норма', unknown: 'Нет данных' };
@@ -1140,6 +1148,10 @@ function setupAnalytics() {
       loadDrinksQuality();
     });
   });
+  // Переключатель вкладок: «Аналитика команды» ↔ «Расчёт недостачи».
+  view.querySelectorAll('[data-analytics-tab]').forEach((button) => {
+    button.addEventListener('click', () => setAnalyticsTab(button.dataset.analyticsTab));
+  });
   const monthSelect = document.querySelector('#analytics-month');
   const yearSelect = document.querySelector('#analytics-year');
   const applyPeriod = () => {
@@ -1152,6 +1164,214 @@ function setupAnalytics() {
   };
   monthSelect?.addEventListener('change', applyPeriod);
   yearSelect?.addEventListener('change', applyPeriod);
+
+  // Вкладка «Расчёт недостачи»: навигация по месяцам и живой пересчёт.
+  document.querySelector('#shortage-month-previous')?.addEventListener('click', () => shiftShortageMonth(-1));
+  document.querySelector('#shortage-month-next')?.addEventListener('click', () => shiftShortageMonth(1));
+  document.querySelector('#shortage-export')?.addEventListener('click', exportShortageCsv);
+  // Делегированный `input`: пересчитываем суммы, но поля не перерисовываем —
+  // иначе ввод терял бы фокус и каретку.
+  document.querySelector('#analytics-shortage')?.addEventListener('input', (event) => {
+    const field = event.target.closest('[data-shortage-point]');
+    if (!field) return;
+    analyticsState.shortageInputs[field.dataset.shortagePoint] = field.value;
+    recalcShortage();
+  });
+}
+
+function setAnalyticsTab(tab) {
+  const view = document.querySelector('#analytics-view');
+  if (!view) return;
+  analyticsState.tab = tab;
+  view.querySelectorAll('[data-analytics-tab]').forEach((button) => {
+    button.classList.toggle('is-selected', button.dataset.analyticsTab === tab);
+  });
+  const teamPanel = document.querySelector('#analytics-tab-team');
+  const shortagePanel = document.querySelector('#analytics-tab-shortage');
+  if (teamPanel) teamPanel.hidden = tab !== 'team';
+  if (shortagePanel) shortagePanel.hidden = tab !== 'shortage';
+  if (tab === 'shortage') loadShortageDistribution();
+}
+
+function shiftShortageMonth(step) {
+  let month = analyticsState.shortageMonth + step;
+  let year = analyticsState.shortageYear;
+  if (month < 1) { month = 12; year -= 1; }
+  if (month > 12) { month = 1; year += 1; }
+  analyticsState.shortageMonth = month;
+  analyticsState.shortageYear = year;
+  loadShortageDistribution();
+}
+
+async function loadShortageDistribution() {
+  const container = document.querySelector('#analytics-shortage');
+  if (!container) return;
+  const label = `${monthNames[analyticsState.shortageMonth - 1] || ''} ${analyticsState.shortageYear}`;
+  const periodNode = document.querySelector('#analytics-shortage-period');
+  if (periodNode) periodNode.textContent = label.toUpperCase();
+  const monthNode = document.querySelector('#shortage-month-label');
+  if (monthNode) monthNode.textContent = label;
+  const cacheKey = `${CACHE_KEY_ANALYTICS_SHORTAGE}:${analyticsState.shortageYear}-${analyticsState.shortageMonth}`;
+  try {
+    const cached = readCache(cacheKey);
+    if (cached) {
+      analyticsState.shortage = cached;
+      renderShortageDistribution();
+    }
+  } catch (error) {
+    dropCorruptCache(cacheKey, error);
+    analyticsState.shortage = null;
+  }
+  try {
+    const data = await api(`/api/analytics/shortage-distribution?year=${analyticsState.shortageYear}&month=${analyticsState.shortageMonth}`);
+    analyticsState.shortage = data;
+    renderShortageDistribution();
+    syncCache(cacheKey, data);
+  } catch (error) {
+    if (!analyticsState.shortage) container.innerHTML = `<p class="empty-state">${escapeHtml(error.message)}</p>`;
+    if (!error.isOffline) showToast(error.message);
+  }
+}
+
+/* Число из поля недостачи: принимает и точку, и запятую (10702.50 / 10702,50). */
+function parseShortageValue(value) {
+  const number = Number(String(value ?? '').replace(',', '.').replace(/\s/g, ''));
+  return Number.isFinite(number) ? number : 0;
+}
+
+function formatShortage(value) {
+  return (Number(value) || 0).toFixed(2);
+}
+
+function shortageInput(code) {
+  return analyticsState.shortageInputs[code] || '';
+}
+
+function renderShortageDistribution() {
+  const container = document.querySelector('#analytics-shortage');
+  if (!container) return;
+  const data = analyticsState.shortage;
+  if (!data) {
+    container.innerHTML = '<p class="empty-state">Нет данных за месяц</p>';
+    return;
+  }
+  const points = data.points || [];
+  const employees = data.employees || [];
+
+  // Поля ввода недостач по точкам. Значение хранится строкой в состоянии,
+  // поэтому месяц можно листать, не теряя введённые суммы.
+  const inputsHtml = points.length
+    ? `<div class="shortage-inputs">${points.map((point) => `<label class="shortage-input-field"><span${pointColorStyle(point.code)}>${escapeHtml(point.title_alias)}</span>
+        <input class="shortage-input" type="text" inputmode="decimal" autocomplete="off"
+          data-shortage-point="${escapeHtml(point.code)}" value="${escapeHtml(shortageInput(point.code))}"
+          placeholder="0" aria-label="Недостача на точке ${escapeHtml(point.title_alias)}"></label>`).join('')}</div>`
+    : '<p class="empty-state">Активных точек нет</p>';
+
+  const controlHtml = `<div class="shortage-control">
+    <span>Введено по точкам: <b data-shortage-entered>0.00</b></span>
+    <span>Распределено по сотрудникам: <b data-shortage-distributed>0.00</b></span>
+  </div>`;
+
+  const head = `<tr>
+      <th class="shortage-name" rowspan="2">Сотрудник</th>
+      ${points.map((point) => `<th class="shortage-point-head" colspan="3"${pointColorStyle(point.code)}>${escapeHtml(point.title_alias)}</th>`).join('')}
+      <th class="shortage-total-head" rowspan="2">Итого</th>
+    </tr>
+    <tr>${points.map(() => '<th>Смен</th><th>Доля</th><th>Сумма</th>').join('')}</tr>`;
+
+  const rows = employees.length
+    ? employees.map((employee) => {
+        const cells = points.map((point) => {
+          const count = Number(employee.shifts_by_point?.[point.code]) || 0;
+          const share = Number(employee.shares_on_point?.[point.code]) || 0;
+          return `<td class="shortage-shifts">${count}</td>
+            <td class="shortage-share">${Math.round(share * 1000) / 10}%</td>
+            <td class="shortage-amount" data-shortage-cell="${employee.id}:${escapeHtml(point.code)}">0.00</td>`;
+        }).join('');
+        return `<tr>
+          <td class="shortage-name"><strong>${escapeHtml(employee.name)}</strong><small>${escapeHtml(employee.role_name || employee.role || '')} · ${Number(employee.total_shifts) || 0} смен</small></td>
+          ${cells}
+          <td class="shortage-total" data-shortage-total="${employee.id}">0.00</td>
+        </tr>`;
+      }).join('')
+    : `<tr><td class="heat-empty" colspan="${points.length * 3 + 2}">Смен за месяц нет</td></tr>`;
+
+  container.innerHTML = `${inputsHtml}${controlHtml}
+    <div class="shortage-table-wrap">
+      <table class="shortage-table">
+        <thead>${head}</thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+
+  recalcShortage();
+}
+
+/* Пересчёт сумм по всем точкам: читает текущие значения полей и обновляет
+   только вычислимые ячейки и контрольные суммы — сами поля не перерисовывает. */
+function recalcShortage() {
+  const data = analyticsState.shortage;
+  if (!data) return;
+  const points = data.points || [];
+  const amounts = {};
+  let entered = 0;
+  points.forEach((point) => {
+    const input = document.querySelector(`[data-shortage-point="${CSS.escape(point.code)}"]`);
+    const value = parseShortageValue(input ? input.value : shortageInput(point.code));
+    amounts[point.code] = value;
+    entered += value;
+  });
+  let distributed = 0;
+  (data.employees || []).forEach((employee) => {
+    let total = 0;
+    points.forEach((point) => {
+      const share = Number(employee.shares_on_point?.[point.code]) || 0;
+      const sum = share * (amounts[point.code] || 0);
+      total += sum;
+      const cell = document.querySelector(`[data-shortage-cell="${employee.id}:${CSS.escape(point.code)}"]`);
+      if (cell) cell.textContent = formatShortage(sum);
+    });
+    distributed += total;
+    const totalCell = document.querySelector(`[data-shortage-total="${employee.id}"]`);
+    if (totalCell) totalCell.textContent = formatShortage(total);
+  });
+  const enteredNode = document.querySelector('[data-shortage-entered]');
+  if (enteredNode) enteredNode.textContent = formatShortage(entered);
+  const distributedNode = document.querySelector('[data-shortage-distributed]');
+  if (distributedNode) distributedNode.textContent = formatShortage(distributed);
+}
+
+/* CSV строго по шаблону: «Сотрудник;недостача на <точка>;...». UTF-8 с BOM,
+   разделитель `;`, десятичная запятая — файл открывается в Excel (RU) с кириллицей. */
+function exportShortageCsv() {
+  const data = analyticsState.shortage;
+  const points = (data && data.points) || [];
+  if (!points.length) {
+    showToast('Нет данных для экспорта');
+    return;
+  }
+  const escapeCell = (value) => `"${String(value).replace(/"/g, '""')}"`;
+  const header = ['Сотрудник', ...points.map((point) => `недостача на ${point.title_alias}`)];
+  const lines = [header.map(escapeCell).join(';')];
+  (data.employees || []).forEach((employee) => {
+    const row = [employee.name];
+    points.forEach((point) => {
+      const input = document.querySelector(`[data-shortage-point="${CSS.escape(point.code)}"]`);
+      const amount = parseShortageValue(input ? input.value : shortageInput(point.code));
+      const share = Number(employee.shares_on_point?.[point.code]) || 0;
+      row.push(formatShortage(share * amount).replace('.', ','));
+    });
+    lines.push(row.map(escapeCell).join(';'));
+  });
+  const csv = `\uFEFF${lines.join('\r\n')}\r\n`;
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `недостача-${analyticsState.shortageYear}-${String(analyticsState.shortageMonth).padStart(2, '0')}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 async function uploadEvaluationPhoto(file) {

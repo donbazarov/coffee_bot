@@ -2214,6 +2214,18 @@ async def analytics_shifts_report(
     return await run_in_threadpool(analytics.shifts_report, engine, year, month)
 
 
+@app.get("/api/analytics/shortage-distribution")
+async def analytics_shortage_distribution(
+    year: int,
+    month: int,
+    _: dict[str, Any] = Depends(require_permission("analytics")),
+):
+    """Доли смен сотрудников по точкам за месяц — база для расчёта недостачи."""
+    if year < 2000 or year > 2100 or month < 1 or month > 12:
+        raise HTTPException(status_code=422, detail="Некорректный месяц")
+    return await run_in_threadpool(analytics.shortage_distribution, engine, year, month)
+
+
 @app.get("/api/achievements/manage")
 def manage_achievements(_: dict[str, Any] = Depends(require_permission("achievements"))):
     """Список ачивок для панели развития: активные и выключенные."""

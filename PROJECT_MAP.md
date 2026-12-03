@@ -45,7 +45,7 @@
 | `telegram_publish.py` | публикации в Telegram-каналы |
 | `telegram_login_bot.py` | бот, подтверждающий вход на сайт |
 | `gamification.py` | ветки навыков, XP, уровни, ачивки, **оценки качества** (`evaluations`) |
-| `analytics.py` | аналитика команды и качества для наставника |
+| `analytics.py` | аналитика команды и качества для наставника; вкладка «Расчёт недостачи» (доли смен по точкам за месяц, `GET /api/analytics/shortage-distribution`) |
 | `announcements.py` | анонсы, категории, уведомления |
 | `notification_registry.py` | реестр событий Единого центра уведомлений: модули, метки, роли, дефолты каналов `in_app`/`push` |
 | `notifications.py` | Единый центр уведомлений: схема `notifications`/`user_notification_settings`, `notify()`/`notify_async()`/`notify_audience_async()`, лента, `unread_summary`, mark-read, настройки; роуты `/api/notifications*` в `app.py` |

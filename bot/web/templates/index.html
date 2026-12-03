@@ -965,33 +965,57 @@
 
       {% if modules['analytics'].enabled %}
       <section class="view" id="analytics-view" hidden>
-        <div class="section-heading analytics-heading">
-          <div class="analytics-toolbar">
-            <div class="analytics-period" role="group" aria-label="Период аналитики">
-              <button class="chip is-selected" type="button" data-analytics-days="30">30 дней</button>
-              <button class="chip" type="button" data-analytics-days="90">90 дней</button>
-            </div>
-            <div class="analytics-period-select">
-              <label class="workload-month">Месяц<select id="analytics-month" aria-label="Месяц отчёта"></select></label>
-              <label class="workload-month">Год<select id="analytics-year" aria-label="Год отчёта"></select></label>
-            </div>
-          </div>
+        <div class="theme-switch analytics-tabs" role="group" aria-label="Разделы аналитики">
+          <button type="button" data-analytics-tab="team" class="is-selected">Аналитика команды и качества</button>
+          <button type="button" data-analytics-tab="shortage">Расчёт недостачи</button>
         </div>
 
-        <section class="panel analytics-panel" id="analytics-team-panel">
-          <div class="panel-heading"><div><p class="eyebrow">БЛОК 1</p><h3>Команда и пробелы</h3></div><span class="panel-index" id="analytics-team-window">30 ДНЕЙ</span></div>
-          <div class="analytics-body" id="analytics-team"><p class="empty-state">Загрузка…</p></div>
-        </section>
+        <div id="analytics-tab-team">
+          <div class="section-heading analytics-heading">
+            <div class="analytics-toolbar">
+              <div class="analytics-period" role="group" aria-label="Период аналитики">
+                <button class="chip is-selected" type="button" data-analytics-days="30">30 дней</button>
+                <button class="chip" type="button" data-analytics-days="90">90 дней</button>
+              </div>
+              <div class="analytics-period-select">
+                <label class="workload-month">Месяц<select id="analytics-month" aria-label="Месяц отчёта"></select></label>
+                <label class="workload-month">Год<select id="analytics-year" aria-label="Год отчёта"></select></label>
+              </div>
+            </div>
+          </div>
 
-        <section class="panel analytics-panel" id="analytics-drinks-panel">
-          <div class="panel-heading"><div><p class="eyebrow">БЛОК 2</p><h3>Зоны риска по напиткам и чистота</h3></div><span class="panel-index" id="analytics-drinks-window">30 ДНЕЙ</span></div>
-          <div class="analytics-body" id="analytics-drinks"><p class="empty-state">Загрузка…</p></div>
-        </section>
+          <section class="panel analytics-panel" id="analytics-team-panel">
+            <div class="panel-heading"><div><p class="eyebrow">БЛОК 1</p><h3>Команда и пробелы</h3></div><span class="panel-index" id="analytics-team-window">30 ДНЕЙ</span></div>
+            <div class="analytics-body" id="analytics-team"><p class="empty-state">Загрузка…</p></div>
+          </section>
 
-        <section class="panel analytics-panel" id="analytics-shifts-panel">
-          <div class="panel-heading"><div><p class="eyebrow">БЛОК 3</p><h3>Выработка часов и смены</h3></div><span class="panel-index" id="analytics-shifts-period">—</span></div>
-          <div class="analytics-body" id="analytics-shifts"><p class="empty-state">Загрузка…</p></div>
-        </section>
+          <section class="panel analytics-panel" id="analytics-drinks-panel">
+            <div class="panel-heading"><div><p class="eyebrow">БЛОК 2</p><h3>Зоны риска по напиткам и чистота</h3></div><span class="panel-index" id="analytics-drinks-window">30 ДНЕЙ</span></div>
+            <div class="analytics-body" id="analytics-drinks"><p class="empty-state">Загрузка…</p></div>
+          </section>
+
+          <section class="panel analytics-panel" id="analytics-shifts-panel">
+            <div class="panel-heading"><div><p class="eyebrow">БЛОК 3</p><h3>Выработка часов и смены</h3></div><span class="panel-index" id="analytics-shifts-period">—</span></div>
+            <div class="analytics-body" id="analytics-shifts"><p class="empty-state">Загрузка…</p></div>
+          </section>
+        </div>
+
+        <div id="analytics-tab-shortage" hidden>
+          <div class="section-heading analytics-heading">
+            <div class="shortage-toolbar">
+              <div class="shortage-month-nav" role="group" aria-label="Месяц расчёта">
+                <button type="button" class="icon-button" id="shortage-month-previous" aria-label="Предыдущий месяц" title="Предыдущий месяц"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
+                <span class="shortage-month-label" id="shortage-month-label">—</span>
+                <button type="button" class="icon-button" id="shortage-month-next" aria-label="Следующий месяц" title="Следующий месяц"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
+              </div>
+              <button type="button" class="button button-quiet" id="shortage-export"><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg> Экспорт в CSV</button>
+            </div>
+          </div>
+          <section class="panel analytics-panel">
+            <div class="panel-heading"><div><p class="eyebrow">РАСПРЕДЕЛЕНИЕ</p><h3>Недостача по точкам и сменам</h3></div><span class="panel-index" id="analytics-shortage-period">—</span></div>
+            <div class="analytics-body" id="analytics-shortage"><p class="empty-state">Загрузка…</p></div>
+          </section>
+        </div>
       </section>
       {% endif %}
       {% endif %}

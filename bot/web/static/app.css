@@ -1780,6 +1780,45 @@ body { transition: background-color .3s ease, color .3s ease; }
   .analytics-period-select { width: 100%; }
 }
 
+/* --- «Расчёт недостачи» (вкладка аналитики) ----------------------------- */
+
+.analytics-tabs { margin: 0 0 16px; }
+
+.shortage-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; width: 100%; }
+.shortage-month-nav { display: inline-flex; align-items: center; gap: 8px; }
+.shortage-month-label { min-width: 130px; color: var(--text); font: 600 13px var(--sans); text-align: center; }
+
+.shortage-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.shortage-input-field { display: grid; gap: 4px; }
+.shortage-input-field span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font: 10px var(--mono); letter-spacing: .05em; text-transform: uppercase; }
+.shortage-input-field span::before { content: ''; width: 8px; height: 8px; background: var(--point-color, var(--muted)); }
+.shortage-input { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line); background: var(--field-bg); color: var(--text); font: 14px var(--mono); font-variant-numeric: tabular-nums; }
+.shortage-input:focus-visible { border-color: var(--accent); outline: none; }
+
+.shortage-control { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 12px; border: 1px solid var(--line); background: var(--surface-sunken); color: var(--muted); font: 11px var(--mono); }
+.shortage-control b { color: var(--text); font-variant-numeric: tabular-nums; }
+
+.shortage-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.shortage-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.shortage-table th { padding: 7px 10px; border-bottom: 1px solid var(--line-strong); color: var(--muted); font: 9px var(--mono); letter-spacing: .05em; text-align: center; white-space: nowrap; }
+.shortage-table th.shortage-name, .shortage-table td.shortage-name { text-align: left; }
+.shortage-table th.shortage-point-head[style*="--point-color"] { border-bottom: 2px solid var(--point-color); color: var(--text); }
+.shortage-table td { padding: 8px 10px; border-bottom: 1px solid var(--line-faint); text-align: center; font-variant-numeric: tabular-nums; }
+.shortage-table td.shortage-name { min-width: 150px; }
+.shortage-table td.shortage-name strong { display: block; color: var(--text); font-size: 12px; font-weight: 500; }
+.shortage-table td.shortage-name small { color: var(--dim); font: 9px var(--mono); }
+.shortage-table td.shortage-shifts, .shortage-table td.shortage-share { color: var(--text-soft); font: 11px var(--mono); }
+.shortage-table td.shortage-amount { color: var(--text); font: 600 12px var(--mono); }
+.shortage-table td.shortage-total { color: var(--accent-ink); font: 700 13px var(--mono); }
+
+@media (max-width: 760px) {
+  .analytics-tabs { width: 100%; }
+  .analytics-tabs button { flex: 1 1 auto; justify-content: center; }
+  .shortage-toolbar { width: 100%; }
+  .shortage-input { min-height: 44px; font-size: 15px; }
+  .shortage-table td.shortage-name { position: sticky; left: 0; background: var(--surface); }
+}
+
 /* --- Описание напитков -------------------------------------------------- */
 
 /* Кнопка «Новое описание» стоит на одной строке с табами, а не в заголовке:
