@@ -72,6 +72,7 @@
 | `static/chat.js` | логика чата |
 | `static/glass-bg.js`, `theme-boot.js`, `touch.js`, `pwa-install.js`, `sw.js` | фон, тема, тач, PWA |
 | `static/iiko.js` | интерфейс раздела «Синхронизация iiko» в панели управления (`window.NeftIiko`); грузится только при открытии раздела |
+| `static/analytics.js` | раздел «Аналитика» (дашборд наставника): вкладки «Команда и качество» и «Расчёт недостачи» (`window.NeftAnalytics`); логика вынесена из `app.js` |
 | `static/stories/` | отдельная микро-SPA «Истории гостей» |
 | `static/vendor/` | Editor.js и model-viewer — **вендорные, не редактировать** |
 
