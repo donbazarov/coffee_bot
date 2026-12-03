@@ -6,11 +6,14 @@ OUTPUT_FILE = "project_context.txt"
 # Что мы строго игнорируем, чтобы не раздувать контекст мусором
 IGNORE_DIRS = {
     '.git', '.venv', 'venv', 'env', '__pycache__', 
-    '.vscode', '.idea', 'node_modules', 'static/uploads'
+    '.vscode', '.idea', 'node_modules', 'static/uploads',
+    '.claude', 'server_data', 'server_backups', 'logs', 'tmp', 'temp', 'cache',
+    '.vscode'
 }
 IGNORE_FILES = {
     OUTPUT_FILE, 'bundle_code.py', '.DS_Store', 
-    'db.sqlite3', 'project.db', 'local.db', '.clinerules'
+    'db.sqlite3', 'project.db', 'local.db', '.clinerules',
+    'coffee_quality.db', 'coffee_quality.db-journal', 'coffee_quality.sqlite3'
 }
 # Разрешенные расширения файлов для анализа архитектуры
 VALID_EXTENSIONS = {
