@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from bot.config import BotConfig
 from bot.database.models import engine, init_db
-from bot.web import access_code, access_roles, analytics, announcements, avatars, calendar_feed, chat, drink_descriptions, gamification, iiko_sync, knowledge_base, maintenance, modules, notification_registry, notifications, page_links, push, schedule_snapshot, stories_service, tasks, telegram_login, telegram_publish, workload_service, work_points
+from bot.web import access_code, access_roles, analytics, announcements, avatars, cabinet, calendar_feed, chat, drink_descriptions, gamification, iiko_sync, knowledge_base, maintenance, modules, notification_registry, notifications, page_links, push, schedule_snapshot, stories_service, tasks, telegram_login, telegram_publish, workload_service, work_points
 from bot.web.auth import COOKIE_NAME, SESSION_MAX_AGE, SESSION_RENEW_AFTER, create_session, read_session, register_or_find_telegram_user, verify_telegram_login
 from bot.web.deps import check_csrf as _check_csrf, require_csrf, require_permission, require_permission_csrf, require_user, session_user as _session_user
 from bot.web.calendar_service import (
@@ -127,6 +127,9 @@ app.include_router(calendar_feed.feed_router)
 # Синхронизация графика с iikoServer (bot/web/iiko_sync.py): изолированный
 # опциональный модуль — по умолчанию выключен, пока его не включат в панели.
 app.include_router(iiko_sync.router)
+# Личный кабинет (bot/web/cabinet.py): история часов по месяцам и реестр
+# модульных виджетов.
+app.include_router(cabinet.router)
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 ICONS_DIR = BASE_DIR / "static" / "icons"
 
@@ -140,7 +143,7 @@ def _static_version() -> str:
     digest = hashlib.sha1()
     for name in (
         "fonts.css", "theme-boot.js", "app.css", "drafts.js", "rich-editor.js", "kb-nav.js", "app.js", "pwa-install.js",
-        "chat.js", "touch.js", "sw.js", "login-wait.js", "iiko.js", "analytics.js",
+        "chat.js", "touch.js", "sw.js", "login-wait.js", "iiko.js", "analytics.js", "cabinet.js",
         "stories/app.js", "stories/styles.css",
         # 3D-модель медали и вендорный бандл model-viewer: имена файлов не
         # меняются при обновлении, а /static/**?v= кешируется на год — версия

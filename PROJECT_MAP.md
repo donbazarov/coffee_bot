@@ -40,6 +40,7 @@
 | `migrations.py` | легаси-миграции (например, `telegram_id`) |
 | `calendar_service.py` | график смен, шаблоны смен, активные бариста, настройки приложения |
 | `calendar_feed.py` | единый личный ICS-фид (смены + анонсы + задачи, напоминания); роуты `/api/calendar/feed-link\|reset`, `/calendar/feed/{token}.ics`, `/api/announcements/feed-link`, `/announcements/feed/{token}.ics`, `/api/calendar/reminders` |
+| `cabinet.py` | личный кабинет: история часов по месяцам (`hours_history`), реестр модульных виджетов-слотов (`register_widget`/`attach_provider`), роуты `/api/cabinet/overview\|hours\|widgets/{code}` |
 | `workload_service.py` | нормо-часы и кадровая насыщенность («Расчёт часов») |
 | `schedule_snapshot.py` | снимок графика для правок типа «Расписание» |
 | `telegram_publish.py` | публикации в Telegram-каналы |
@@ -76,13 +77,14 @@
 | `static/glass-bg.js`, `theme-boot.js`, `touch.js`, `pwa-install.js`, `sw.js` | фон, тема, тач, PWA |
 | `static/iiko.js` | интерфейс раздела «Синхронизация iiko» в панели управления (`window.NeftIiko`); грузится только при открытии раздела |
 | `static/analytics.js` | раздел «Аналитика» (дашборд наставника): вкладки «Команда и качество» и «Расчёт недостачи» (`window.NeftAnalytics`); логика вынесена из `app.js` |
+| `static/cabinet.js` | «Личный кабинет» (`window.NeftCabinet`): вкладки «Сводка» (история часов по месяцам и модульные слоты) и «Настройки профиля», реестр `registerWidget` |
 | `static/stories/` | отдельная микро-SPA «Истории гостей» |
 | `static/vendor/` | Editor.js и model-viewer — **вендорные, не редактировать** |
 
 ### Экраны (`section.view` в `index.html`)
 
 `overview` · `calendar` · `announcements` · `tasks` · `maintenance` · `chat` · `development` · `quality` · `kb` ·
-`drinks` · `profile` · `control` (admin: «Основное» — бренд и точки, «Тех. обслуживание» — оборудование и ответственные, «Должности и допуски» — уровни доступа; «Синхронизация iiko» — опциональный модуль, по умолчанию выключен) · `team` (admin) · `analytics` (admin) ·
+`drinks` · `profile` (Личный кабинет: вкладка «Сводка» с историей часов и модульными слотами + вкладка «Настройки профиля») · `control` (admin: «Основное» — бренд и точки, «Тех. обслуживание» — оборудование и ответственные, «Должности и допуски» — уровни доступа; «Синхронизация iiko» — опциональный модуль, по умолчанию выключен) · `team` (admin) · `analytics` (admin) ·
 `stories` (отдельная страница `/stories`).
 
 `quality` («Контроль качества») вынесен из `development` в отдельный экран: право «полный
@@ -113,6 +115,7 @@
 | --- | --- |
 | Контроль качества (оценки) | `gamification.py` (`evaluation_sessions` — scope по `employee_id`) + `@app.*("/api/evaluations*")` в `app.py` (sessions: уровень 2 и выше — вся команда, остальные — свои) + `app.js`: `renderQualitySessions` / `openSessionDetail` / `openQualityEditor` / `submitQualityEvaluation` / `deleteQualityEvaluation` + `quality-view` |
 | График смен | `calendar_service.py` + `/api/calendar*`, `/api/shift-templates*` + `calendar-view` |
+| Личный кабинет и история часов | `cabinet.py` (`hours_history`, реестр слотов `register_widget`/`attach_provider`) + `/api/cabinet/*` + `static/cabinet.js` + `profile-view` (`#cabinet-tab-summary` / `#cabinet-tab-settings`); переход с главной из `#calendar-summary` (`#overview-hours-history`) |
 | Геймификация/ачивки | `gamification.py` + `/api/dashboard/me`, `/api/achievements/*` + `development-view`; базовая выдача XP при назначении должности — настройки `BASE_XP_*` модуля `development` (политика — `app.py::_grant_base_xp`) |
 | База знаний | `knowledge_base.py` + `/api/kb/*` + `kb-view`; системные разделы `beans`/`drinks`/`equipment` (последний — каталог запчастей для ТО) |
 | Описание напитков | `drink_descriptions.py` + `/api/drink-descriptions*` + `drinks-view` (`app.js`: `openDrinks`/`loadDrinks`); публикация поста пишет `drink_published` в Единый центр, счётчик — бейдж `data-badge-module="drinks"` (гасится при открытии раздела) |

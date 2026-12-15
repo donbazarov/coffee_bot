@@ -380,6 +380,9 @@ def _shift_bounds(shift_date: Any, start_time: Any, end_time: Any, zone: ZoneInf
     return start, datetime.combine(end_date, end_clock, tzinfo=zone)
 
 
+shift_bounds = _shift_bounds
+
+
 def _shift_dict(row: Any, current_user_id: int) -> dict[str, Any]:
     return {
         "id": row["shift_id"],

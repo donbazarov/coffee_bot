@@ -36,6 +36,7 @@
   <script src="/static/chat.js?v={{ static_version }}" defer></script>
 <script src="/static/iiko.js?v={{ static_version }}" defer></script>
   <script src="/static/analytics.js?v={{ static_version }}" defer></script>
+  <script src="/static/cabinet.js?v={{ static_version }}" defer></script>
   <script src="/static/touch.js?v={{ static_version }}" defer></script>
   {# Анимированный фон для режима Liquid Glass (масляные разводы). Рисует только
      при data-glass="on"; обычный вид не трогает. #}
@@ -224,6 +225,10 @@
             <article class="hour-stat"><span>ПРОШЛО ПО ГРАФИКУ</span><strong id="hours-worked">—</strong><small>часов</small></article>
             <article class="hour-stat"><span>ОСТАЛОСЬ</span><strong id="hours-remaining">—</strong><small>часов</small></article>
           </div>
+          <button class="schedule-history-link" type="button" id="overview-hours-history" data-cabinet-open="summary">
+            <span class="schedule-history-copy"><svg class="icon" aria-hidden="true"><use href="#i-timer"></use></svg><span>История часов по месяцам и личная сводка</span></span>
+            <span class="schedule-history-cta">Кабинет <svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></span>
+          </button>
           <div class="upcoming-panel"><div class="panel-heading"><div><p class="eyebrow">БЛИЖАЙШИЕ СМЕНЫ</p><h3>Следующие выходы</h3></div><button type="button" class="text-button" id="calendar-subscribe"><svg class="icon" aria-hidden="true"><use href="#i-calendar-plus"></use></svg> Сохранить календарь</button></div><div class="upcoming-list" id="upcoming-shifts"></div></div>
         </section>{% endif %}
         {% if modules['tasks'].enabled %}<section class="panel overview-panel tasks-widget" id="tasks-widget">
@@ -540,6 +545,53 @@
       </section>{% endif %}
 
       <section class="view" id="profile-view" hidden>
+        <div class="cabinet-tabs-bar">
+          <div class="theme-switch cabinet-tabs" role="tablist" aria-label="Разделы личного кабинета">
+            <button type="button" role="tab" id="cabinet-tab-btn-summary" aria-selected="true" aria-controls="cabinet-tab-summary" data-cabinet-tab="summary" class="is-selected">Сводка</button>
+            <button type="button" role="tab" id="cabinet-tab-btn-settings" aria-selected="false" aria-controls="cabinet-tab-settings" data-cabinet-tab="settings">Настройки профиля</button>
+          </div>
+        </div>
+
+        <div class="cabinet-panel" id="cabinet-tab-summary" role="tabpanel" aria-labelledby="cabinet-tab-btn-summary">
+          <section class="panel cabinet-hero" id="cabinet-hero">
+            <div class="cabinet-hero-profile">
+              <span class="account-avatar cabinet-hero-avatar" id="cabinet-hero-avatar">{% if user.avatar_rev %}<img src="/avatars/{{ user.id }}.jpg?v={{ user.avatar_rev }}" alt="">{% else %}{{ (user.display_name or user.name)[:1] | upper }}{% endif %}</span>
+              <div class="cabinet-hero-copy">
+                <p class="eyebrow">ЛИЧНЫЙ КАБИНЕТ</p>
+                <h2 id="cabinet-hero-name">{{ user.display_name or user.name }}</h2>
+                <p class="cabinet-hero-role" id="cabinet-hero-role">{{ user.role_title or user.role }}</p>
+                <div class="cabinet-hero-meta" id="cabinet-hero-meta"></div>
+              </div>
+            </div>
+            <div class="cabinet-period-bar" role="group" aria-label="Выбор месяца">
+              <button type="button" class="icon-button" id="cabinet-month-prev" aria-label="Предыдущий месяц" title="Предыдущий месяц"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
+              <label class="cabinet-period-field">
+                <span>Месяц</span>
+                <select id="cabinet-month-select" aria-label="Месяц"></select>
+              </label>
+              <label class="cabinet-period-field">
+                <span>Год</span>
+                <select id="cabinet-year-select" aria-label="Год"></select>
+              </label>
+              <button type="button" class="icon-button" id="cabinet-month-next" aria-label="Следующий месяц" title="Следующий месяц"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
+              <button type="button" class="button button-quiet" id="cabinet-month-today" hidden>Этот месяц</button>
+            </div>
+          </section>
+
+          <div class="cabinet-primary-slot" id="cabinet-primary-slot">
+            <section class="panel cabinet-hours-panel"><p class="empty-state">Загрузка…</p></section>
+          </div>
+
+          <section class="cabinet-modules-section" id="cabinet-modules-section" aria-label="Модули кабинета">
+            <div class="section-heading cabinet-modules-heading">
+              <div><p class="eyebrow">МОДУЛИ КАБИНЕТА</p><h3>Связки с разделами</h3></div>
+              <span class="panel-index" id="cabinet-modules-count">—</span>
+            </div>
+            <div class="cabinet-modules-grid" id="cabinet-modules-grid"></div>
+          </section>
+        </div>
+
+        <div class="cabinet-panel" id="cabinet-tab-settings" role="tabpanel" aria-labelledby="cabinet-tab-btn-settings" hidden>
         <section class="panel settings-panel calendar-feed-panel" id="calendar-feed-panel">
           <div class="panel-heading"><div><p class="eyebrow">КАЛЕНДАРЬ</p><h3 class="heading-with-icon"><svg class="icon" aria-hidden="true"><use href="#i-calendar-plus"></use></svg>График, анонсы и задачи</h3></div></div>
           <p class="settings-hint">Один личный календарь на всё: ваши смены, анонсы с датой и задачи с дедлайном. Подпишитесь один раз на смартфоне — события и напоминания будут обновляться сами.</p>
@@ -674,6 +726,7 @@
           <label class="module-setting"><span><strong>Показывать сайт как сотрудник</strong><small>Скрыть панель управления и инструменты полного контроля</small></span><input type="checkbox" id="barista-preview-toggle"{% if preview_active %} checked{% endif %}><i></i></label>
         </section>
         {% endif %}
+        </div>
       </section>
 
       {% if 'admin' in allowed %}

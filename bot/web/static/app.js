@@ -1763,6 +1763,7 @@ function setupWorkloadForm() {
       if (note) note.textContent = 'Нормо-часы сохранены';
       showToast('Нормо-часы сохранены');
       if (workloadState) loadWorkload();
+      window.NeftCabinet?.invalidate();
     } catch (requestError) { showError(requestError.message); }
     finally { if (submit) submit.disabled = false; }
   });
@@ -2075,6 +2076,7 @@ async function saveScheduleChanges(publish = true, period = null) {
     activeTemplate = null;
     updateEditControls();
     await loadCalendar();
+    window.NeftCabinet?.invalidate();
     const status = document.querySelector('#matrix-status');
     const shots = result.snapshots?.length ?? 0;
     const savedText = result.change_type === 'schedule'
@@ -2164,6 +2166,7 @@ function applyModuleVisibility() {
     iikoSyncButton.hidden = !modulesState.iiko_sync?.enabled || workloadActive;
   }
   if (userRecords.length) renderUsers(userRecords);
+  window.NeftCabinet?.refreshModules();
 }
 
 async function loadModules() {
@@ -2661,9 +2664,12 @@ function renderCalendar(data) {
   }
 
   const stats = data.month_stats;
-  animateNumber(document.querySelector('#hours-total'), stats.total_hours, 1);
-  animateNumber(document.querySelector('#hours-worked'), stats.worked_hours, 1);
-  animateNumber(document.querySelector('#hours-remaining'), stats.remaining_hours, 1);
+  const now = new Date();
+  if (data.year === now.getFullYear() && data.month === now.getMonth() + 1) {
+    animateNumber(document.querySelector('#hours-total'), stats.total_hours, 1);
+    animateNumber(document.querySelector('#hours-worked'), stats.worked_hours, 1);
+    animateNumber(document.querySelector('#hours-remaining'), stats.remaining_hours, 1);
+  }
   renderUpcoming(stats.upcoming);
   const employeeSelect = document.querySelector('#shift-employee');
   if (employeeSelect) {
@@ -2905,6 +2911,7 @@ function setView(name) {
   if (name === 'calendar') loadCalendar();
   if (name === 'control' && can('admin')) { loadStoriesAdmin(); renderAnnouncementCategories(); loadTaskCategories(); loadMaintenanceAdmin(); loadRoles(); ensureControlSelection(); }
   if (name === 'analytics') window.NeftAnalytics?.open();
+  if (name === 'profile') window.NeftCabinet?.open();
   closeDrawer();
 }
 
@@ -3507,6 +3514,7 @@ function refreshPointUi() {
   // справочник доехал (или точку переименовали в панели управления).
   if (drinksWidgetState.items.length) renderDrinksWidget();
   window.NeftAnalytics?.refreshPoints();
+  window.NeftCabinet?.refreshPoints();
   if (qualitySessionsState.items.length) renderQualitySessions();
 }
 
@@ -3526,6 +3534,7 @@ function setupProfile() {
   // а здесь обновляются только карточки аккаунта.
   const refreshNames = (shown) => {
     document.querySelectorAll('.account-copy strong').forEach((node) => { node.textContent = shown; });
+    window.NeftCabinet?.setDisplayName(shown);
   };
 
   nameSave.addEventListener('click', async () => {
@@ -4588,6 +4597,7 @@ function applyDeepLink(url) {
     const page = params.get('page');
     const task = params.get('task');
     const view = params.get('view');
+    const tab = params.get('tab') || '';
     const share = params.get('share');
     const shareError = params.get('share_error');
     // chat.js грузится после app.js, поэтому запоминаем разобранную ссылку для него
@@ -4595,6 +4605,7 @@ function applyDeepLink(url) {
     if (window.Neft) {
       window.Neft.deepLink = {
         view: view || '',
+        tab,
         announcement: announcement ? Number(announcement) : null,
         peer: params.get('peer') || '',
         room: params.get('room') || '',
@@ -4605,7 +4616,10 @@ function applyDeepLink(url) {
     if (announcement) openAnnouncementCard(Number(announcement));
     else if (task) openTaskFromLink(Number(task));
     else if (page) openKbPageFromLink(Number(page));
-    else if (view) setView(view);
+    else if (view) {
+      setView(view);
+      if (view === 'profile' && tab) window.NeftCabinet?.open(tab);
+    }
     else if (!share && !shareError) return;
     // Убираем служебные параметры из адреса, чтобы они не тянулись за навигацией.
     // Заявку из «Поделиться» оставляем: её читает chat.js (он грузится после app.js).
@@ -10529,6 +10543,10 @@ function setupDashboard() {
   // Ключи кэша прошлых версий несовместимы с текущей схемой — убираем до чтения.
   purgeLegacyCache();
   document.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
+  document.querySelectorAll('[data-cabinet-open]').forEach((button) => button.addEventListener('click', () => {
+    setView('profile');
+    window.NeftCabinet?.open(button.dataset.cabinetOpen || 'summary');
+  }));
   setupAppearance();
   setupDrawer();
   setupProfile();
