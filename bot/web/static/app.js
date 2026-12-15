@@ -5175,16 +5175,23 @@ function kbPantoneHex(value) {
   return found ? found.hex : '#92938d';
 }
 
-/* Краткая метка справочника рядом с пунктом дерева: свотч обжарки — для зерна,
-   категория — для напитка. */
+/* Цветовой свотч зерна (Pantone): ставится перед заголовком пункта дерева. */
+function kbReferenceSwatch(reference) {
+  if (!reference || reference.type !== 'beans') return '';
+  return `<i class="kb-swatch" style="--kb-swatch:${kbPantoneHex(reference.pantone_color)}" aria-hidden="true"></i>`;
+}
+
+/* Краткая метка справочника по правому краю пункта дерева: обжарка — для зерна,
+   категория — для напитка, модель/категория — для оборудования. */
 function kbReferenceBadge(reference) {
   if (!reference) return '';
   if (reference.type === 'beans') {
     const roast = kbRoastLabel(reference.roast_type) || reference.roast_type || '';
-    return `<span class="kb-ref"><i class="kb-swatch" style="--kb-swatch:${kbPantoneHex(reference.pantone_color)}"></i>${escapeHtml(roast)}</span>`;
+    return roast ? `<span class="kb-ref">${escapeHtml(roast)}</span>` : '';
   }
   if (reference.type === 'drinks') {
-    return `<span class="kb-ref kb-ref-plain">${escapeHtml(reference.category || '')}</span>`;
+    const category = reference.category || '';
+    return category ? `<span class="kb-ref kb-ref-plain">${escapeHtml(category)}</span>` : '';
   }
   if (reference.type === 'equipment') {
     const label = reference.model || reference.category || '';
@@ -5351,13 +5358,16 @@ function kbCategoryTree(items) {
   const byParent = (parentId) => items
     .filter((item) => item.parent_id === parentId)
     .sort((a, b) => String(a.title).localeCompare(String(b.title), 'ru'));
+  const hasHierarchy = items.some((item) => item.parent_id != null && item.parent_id !== item.id && ids.has(item.parent_id));
   const build = (list, depth) => `<ul class="kb-group">${list.map((item) => {
     const active = item.id === kbState.selectedId;
     const children = byParent(item.id);
     const hasChildren = children.length > 0;
     const open = hasChildren && (kbState.expanded.has(item.id) || Boolean(kbState.query));
-    const toggle = `<button class="kb-node-toggle${open ? ' is-open' : ''}${hasChildren ? '' : ' kb-node-toggle-empty'}" type="button"${hasChildren ? ` data-kb-toggle="${item.id}"` : ''} aria-expanded="${open ? 'true' : 'false'}" aria-label="${open ? 'Свернуть' : 'Развернуть'}"${hasChildren ? '' : ' tabindex="-1" aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>`;
-    return `<li class="kb-leaf"><div class="kb-node-row"><button class="kb-node${active ? ' is-active' : ''}" type="button"${active ? ' aria-current="true"' : ''} data-kb-open="${item.id}" style="--kb-depth:${depth}"><span class="kb-node-label">${kbHighlight(item.title, kbState.query)}</span>${kbReferenceBadge(item.reference)}</button>${toggle}</div>${hasChildren ? `<div class="kb-fold${open ? ' is-open' : ''}"><div class="kb-fold-inner">${build(children, depth + 1)}</div></div>` : ''}</li>`;
+    const toggle = hasHierarchy
+      ? `<button class="kb-node-toggle${open ? ' is-open' : ''}${hasChildren ? '' : ' kb-node-toggle-empty'}" type="button"${hasChildren ? ` data-kb-toggle="${item.id}"` : ''} aria-expanded="${open ? 'true' : 'false'}" aria-label="${open ? 'Свернуть' : 'Развернуть'}"${hasChildren ? '' : ' tabindex="-1" aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>`
+      : '';
+    return `<li class="kb-leaf"><div class="kb-node-row"><button class="kb-node${active ? ' is-active' : ''}" type="button"${active ? ' aria-current="true"' : ''} data-kb-open="${item.id}" style="--kb-depth:${depth}">${kbReferenceSwatch(item.reference)}<span class="kb-node-label">${kbHighlight(item.title, kbState.query)}</span>${kbReferenceBadge(item.reference)}</button>${toggle}</div>${hasChildren ? `<div class="kb-fold${open ? ' is-open' : ''}"><div class="kb-fold-inner">${build(children, depth + 1)}</div></div>` : ''}</li>`;
   }).join('')}</ul>`;
   const roots = items
     .filter((item) => item.parent_id == null || !ids.has(item.parent_id))
