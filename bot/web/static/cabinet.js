@@ -370,11 +370,8 @@
     let normHtml = '';
     let historySectionHtml = '';
     let shiftsSectionHtml = '';
-    let scopeNoteHtml = '';
 
-    if (isLimited) {
-      scopeNoteHtml = '<p class="cabinet-scope-note">Показана ограниченная статистика за текущий месяц. История по месяцам, нормы часов и полные модули доступны с уровня доступа 3.</p>';
-    } else {
+    if (!isLimited) {
       const wl = d.workload || { min_hours: 80, opt_hours: 130, max_hours: 170 };
       const maxScale = Math.max(Number(wl.max_hours) || 0, Number(sel.total_hours) || 0, 1);
       const fillPct = Math.max(0, Math.min(100, ((Number(sel.total_hours) || 0) / maxScale) * 100));
@@ -546,7 +543,6 @@
         ${pointsHtml}
         ${historySectionHtml}
         ${shiftsSectionHtml}
-        ${scopeNoteHtml}
       </section>`;
   }
 

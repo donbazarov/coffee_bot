@@ -3678,7 +3678,6 @@ span.maintenance-qty { display: inline-flex; align-items: center; justify-conten
 
 .cabinet-status-pill.is-limited { border-color: var(--accent-line); background: var(--accent-faint); color: var(--accent); }
 .cabinet-status-pill.is-inactive { border-color: var(--danger-line); background: var(--danger-soft); color: var(--danger-text); }
-.cabinet-scope-note { margin: 0; padding: 10px 12px; border: 1px dashed var(--line-strong); color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 
 .employee-link { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: color .18s ease, opacity .18s ease; }
 .employee-link:focus-visible,
