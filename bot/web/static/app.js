@@ -3960,10 +3960,11 @@ function openAnnouncementDialog(item = null) {
   if (!dialog || !form) return;
   const errorNode = document.querySelector('#announcement-form-error');
   form.reset();
-  clearDraftNotice(form);
+  window.NeftDrafts?.clearNotice(form);
   form.dataset.announcementId = item ? String(item.id) : '';
   form.elements.category.innerHTML = (announcementsState.categories || [])
     .map((entry) => `<option value="${escapeHtml(entry.code)}">${escapeHtml(entry.label)}</option>`).join('');
+  const defaultCategory = (announcementsState.categories.find((entry) => entry.code === 'event') || {}).code || '';
   const kicker = document.querySelector('#announcement-dialog-kicker');
   const title = document.querySelector('#announcement-dialog-title');
   const submit = document.querySelector('#announcement-submit');
@@ -3977,14 +3978,17 @@ function openAnnouncementDialog(item = null) {
     form.elements.start_at.value = item.start_at ? item.start_at.slice(0, 16) : '';
     form.elements.pinned.checked = Boolean(item.pinned);
   } else {
-    form.elements.category.value = (announcementsState.categories.find((entry) => entry.code === 'event') || {}).code || '';
+    form.elements.category.value = defaultCategory;
   }
   if (errorNode) errorNode.hidden = true;
   // Черновик восстанавливаем только для нового анонса (правку не подменяем).
-  const draft = item ? null : readDraft('announcement');
+  const draft = item ? null : window.NeftDrafts?.read('announcement', announcementDraftHasContent);
   if (draft) {
-    applyFields(form, draft.fields);
-    renderDraftNotice(form, 'announcement', () => form.reset());
+    window.NeftDrafts.applyFields(form, draft.fields);
+    window.NeftDrafts.renderNotice(form, 'announcement', () => {
+      form.reset();
+      form.elements.category.value = defaultCategory;
+    });
   }
   dialog.showModal();
 }
@@ -4677,7 +4681,7 @@ function setupAnnouncements() {
     try {
       if (id) await api(`/api/announcements/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
       else await api('/api/announcements', { method: 'POST', body: JSON.stringify(payload) });
-      if (!id) clearDraft('announcement');
+      if (!id) window.NeftDrafts?.discard('announcement');
       dialog?.close();
       await loadAnnouncements();
       showToast(id ? 'Анонс обновлён' : 'Анонс опубликован');
@@ -5969,6 +5973,7 @@ function kbToggleRoast(value) {
     hidden.value = [...document.querySelectorAll('#kb-roast .kb-seg-button.is-selected')]
       .map((node) => node.dataset.roast).join(',');
   }
+  window.NeftDrafts?.schedule('kb');
 }
 
 /* Показывает поля выбранной категории и «другой» Pantone. */
@@ -5995,6 +6000,24 @@ function kbFormError(message) {
   node.hidden = false;
 }
 
+function kbResetNewPageForm(form) {
+  if (!form) return;
+  form.reset();
+  form.elements.parent_id.value = '';
+  form.elements.content_json.value = '';
+  form.elements.category.value = kbState.filter !== KB_CATEGORY_ALL ? kbState.filter : 'beans';
+  form.elements.is_active.checked = true;
+  kbSetDialogTags([]);
+  kbSetRoast('espresso');
+  kbSelectPantone(KB_PANTONE[0].value);
+  form.elements.pantone_custom.value = '';
+  form.elements.pantone_hex.value = KB_PANTONE[0].hex;
+  kbResetDrinkPhotos();
+  kbSyncFields();
+  kbDestroyEditor();
+  kbSyncEditorForCategory();
+}
+
 function openKbDialog(page) {
   const dialog = document.querySelector('#kb-page-dialog');
   const form = document.querySelector('#kb-page-form');
@@ -6003,9 +6026,9 @@ function openKbDialog(page) {
   form.reset();
   kbRenderCategorySelect();
   kbRenderPartCategories();
-  kbLoadPartCategories();
+  const partCategoriesPromise = kbLoadPartCategories();
   kbResetDrinkPhotos();
-  clearDraftNotice(form);
+  window.NeftDrafts?.clearNotice(form);
   const errorNode = document.querySelector('#kb-form-error');
   if (errorNode) errorNode.hidden = true;
   form.dataset.pageId = page ? String(page.id) : '';
@@ -6070,11 +6093,13 @@ function openKbDialog(page) {
   }
   kbSyncFields();
   // Черновик — только для новой страницы; правку существующей не подменяем.
-  const draft = page ? null : readDraft('kb');
+  const draft = page ? null : window.NeftDrafts?.read('kb', kbDraftHasContent);
   if (draft) {
-    applyFields(form, draft.fields);
+    window.NeftDrafts.applyFields(form, draft.fields);
     kbSetDrinkPhoto('serve_here', (draft.fields || {}).serve_here_photo || '');
     kbSetDrinkPhoto('serve_takeaway', (draft.fields || {}).serve_takeaway_photo || '');
+    kbSetRoast((draft.fields || {}).roast_type || 'espresso');
+    kbSelectPantone((draft.fields || {}).pantone_select || KB_PANTONE[0].value);
     kbSyncFields();
     // Теги черновика лежат в скрытом поле строкой JSON — вернём их в чипсы.
     try { kbSetDialogTags(JSON.parse(form.elements.tags.value || '[]')); } catch (error) { kbSetDialogTags([]); }
@@ -6082,7 +6107,17 @@ function openKbDialog(page) {
   dialog.showModal();
   kbSyncEditorForCategory();
   if (draft) {
-    renderDraftNotice(form, 'kb', () => { form.reset(); kbResetDrinkPhotos(); kbSyncFields(); });
+    window.NeftDrafts.renderNotice(form, 'kb', () => kbResetNewPageForm(form));
+    const savedPartCategory = (draft.fields || {}).part_category_code;
+    if (savedPartCategory) {
+      partCategoriesPromise.then(() => {
+        if (!dialog.open || form.dataset.pageId || !form.querySelector('[data-draft-notice]')) return;
+        const select = form.elements.part_category_code;
+        if (select && Array.from(select.options).some((opt) => opt.value === String(savedPartCategory))) {
+          select.value = String(savedPartCategory);
+        }
+      });
+    }
   }
 }
 
@@ -6150,8 +6185,9 @@ async function submitKbForm(event) {
       targetId = Number(data.id);
       showToast('Страница создана');
     }
+    kbCancelEditorSync();
+    if (!pageId) window.NeftDrafts?.discard('kb');
     document.querySelector('#kb-page-dialog')?.close();
-    clearDraft('kb');
     await loadKnowledgeBase();
     if (targetId) openKbPage(targetId);
   } catch (error) {
@@ -6186,6 +6222,45 @@ let kbTagsBound = false;
 // Теги текущего диалога (строки) и инстанс блочного редактора Editor.js.
 let kbDialogTags = [];
 let kbEditorInstance = null;
+let kbEditorSyncTimer = null;
+let kbEditorSyncSeq = 0;
+
+function kbCancelEditorSync() {
+  if (kbEditorSyncTimer) {
+    clearTimeout(kbEditorSyncTimer);
+    kbEditorSyncTimer = null;
+  }
+  kbEditorSyncSeq += 1;
+}
+
+async function kbSyncEditorToTextarea() {
+  const form = document.querySelector('#kb-page-form');
+  const dialog = document.querySelector('#kb-page-dialog');
+  const textarea = form ? form.elements.content_json : null;
+  if (!kbEditorInstance || !dialog || !dialog.open || !form || form.dataset.pageId || !textarea) return;
+  const seq = ++kbEditorSyncSeq;
+  try {
+    const data = await kbEditorInstance.save();
+    if (seq !== kbEditorSyncSeq || !kbEditorInstance || !dialog.open || form.dataset.pageId) return;
+    const blocks = (data && data.blocks) || [];
+    textarea.value = kbBlocksHaveContent(blocks)
+      ? JSON.stringify({ time: Date.now(), blocks, version: '2.31.7' })
+      : '';
+    window.NeftDrafts?.schedule('kb');
+  } catch (error) {
+    /* Editor.js мог быть закрыт или ещё не инициализирован */
+  }
+}
+
+function kbScheduleEditorSync() {
+  const form = document.querySelector('#kb-page-form');
+  if (!kbEditorInstance || !form || form.dataset.pageId) return;
+  if (kbEditorSyncTimer) clearTimeout(kbEditorSyncTimer);
+  kbEditorSyncTimer = setTimeout(() => {
+    kbEditorSyncTimer = null;
+    kbSyncEditorToTextarea();
+  }, 250);
+}
 
 /* Обновляет индикаторы цвета на кнопках тулбара под текущие значения пикеров. */
 function syncKbToolChips() {
@@ -6263,6 +6338,7 @@ function kbApplyFormat(textarea, cmd, color) {
     const side = cmd.slice('align-'.length);
     kbWrapSelection(textarea, `[${side}]`, `[/${side}]`, 'текст');
   } else if (cmd === 'clear') kbClearFormatting(textarea);
+  window.NeftDrafts?.schedule('kb');
 }
 
 /* Подключает тулбар редактора к textarea страницы. */
@@ -6285,6 +6361,9 @@ function setupKbEditor() {
   // Ссылки через `@`: в системных разделах («Зерно»/«Напитки») статья пишется
   // в этом textarea, поэтому подсказка нужна именно здесь.
   attachPageLinkSuggest(textarea, 'textarea');
+  document.querySelector('#kb-editor')?.addEventListener('focusout', () => {
+    if (kbEditorInstance) kbSyncEditorToTextarea();
+  });
 }
 
 /* --- Блок-редактор страниц (Editor.js, локальный вендоринг) ---------------
@@ -6360,6 +6439,7 @@ class KbImageTool {
       wrap.insertBefore(this._figure(), label || wrap.firstChild);
       if (label) label.firstChild.nodeValue = 'Заменить фото';
       if (status) status.textContent = '';
+      kbScheduleEditorSync();
     } catch (error) {
       if (status) status.textContent = error.message;
     }
@@ -6490,6 +6570,7 @@ function kbEnsureEditor() {
       minHeight: 120,
       i18n: { messages: kbEditorMessages() },
       tools: kbEditorTools(),
+      onChange: () => { kbScheduleEditorSync(); },
     });
     // `@` внутри блоков: подписка на контейнер, потому что блоки создаются и
     // удаляются динамически, а их события всплывают до redactor.
@@ -6501,6 +6582,7 @@ function kbEnsureEditor() {
 }
 
 function kbDestroyEditor() {
+  kbCancelEditorSync();
   if (kbEditorInstance) {
     try { kbEditorInstance.destroy(); } catch (error) { /* Editor.js мог не успеть */ }
     kbEditorInstance = null;
@@ -6854,12 +6936,14 @@ function kbAddDialogTag(value) {
   if (kbDialogTags.length >= KB_MAX_TAGS) { showToast(`Не больше ${KB_MAX_TAGS} тегов`); return; }
   kbDialogTags.push(tag);
   kbRenderTagChips();
+  window.NeftDrafts?.schedule('kb');
 }
 
 function kbRemoveDialogTag(tag) {
   const key = kbNormalizeTag(tag).toLowerCase();
   kbDialogTags = kbDialogTags.filter((item) => item.toLowerCase() !== key);
   kbRenderTagChips();
+  window.NeftDrafts?.schedule('kb');
 }
 
 /* Подсказки тегов: уникальные метки из всех загруженных страниц. */
@@ -6918,6 +7002,7 @@ async function kbUploadDrinkPhoto(field, file) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.detail || 'Не удалось загрузить фото');
     kbSetDrinkPhoto(field, data.url);
+    window.NeftDrafts?.schedule('kb');
   } catch (error) {
     if (errorNode) { errorNode.textContent = error.message; errorNode.hidden = false; }
     else showToast(error.message);
@@ -6959,6 +7044,7 @@ function setupKbDrinkPhotos() {
       kbSetDrinkPhoto(field, '');
       const input = document.querySelector(`[data-kb-photo="${field}"]`);
       if (input) input.value = '';
+      window.NeftDrafts?.schedule('kb');
     });
   });
 }
@@ -7073,7 +7159,10 @@ function setupKnowledgeBase() {
   }
   document.querySelector('#kb-pantone-picker')?.addEventListener('click', (event) => {
     const swatch = event.target.closest('[data-pantone]');
-    if (swatch) kbSelectPantone(swatch.dataset.pantone);
+    if (swatch) {
+      kbSelectPantone(swatch.dataset.pantone);
+      window.NeftDrafts?.schedule('kb');
+    }
   });
   document.querySelector('#kb-roast')?.addEventListener('click', (event) => {
     const button = event.target.closest('[data-roast]');
@@ -7094,106 +7183,92 @@ function setupKnowledgeBase() {
   document.querySelector('#kb-page-dialog')?.addEventListener('close', kbDestroyEditor);
 }
 
-/* --- Черновики форм (localStorage) ---------------------------------------
-   Планшет общий, поэтому ключ включает id пользователя. TTL — сутки: черновик
-   переживает закрытие модалки и блокировку экрана, но мусор не копится. Один
-   черновик на модуль (перезаписывается). */
-const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
-
-function draftKey(scope) {
-  return `neft-draft:${document.body.dataset.userId || '0'}:${scope}`;
+/* --- Черновики форм (предикаты содержания форм; движок — в drafts.js) --- */
+function announcementDraftHasContent(draft) {
+  const f = draft && draft.fields;
+  if (!f || typeof f !== 'object') return false;
+  return Boolean(
+    String(f.title || '').trim()
+    || String(f.body || '').trim()
+    || String(f.start_at || '').trim()
+    || f.pinned,
+  );
 }
 
-function readDraft(scope) {
-  try {
-    const raw = localStorage.getItem(draftKey(scope));
-    if (!raw) return null;
-    const data = JSON.parse(raw);
-    if (!data || typeof data !== 'object' || !data.savedAt) return null;
-    if (Date.now() - Number(data.savedAt) > DRAFT_TTL_MS) {
-      localStorage.removeItem(draftKey(scope));
-      return null;
+function kbTextHasContent(value) {
+  return String(value || '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .trim() !== '';
+}
+
+function kbListItemsHaveContent(items) {
+  if (!Array.isArray(items)) return false;
+  return items.some((item) => {
+    if (typeof item === 'string') return kbTextHasContent(item);
+    if (!item || typeof item !== 'object') return false;
+    return kbTextHasContent(item.content || item.text) || kbListItemsHaveContent(item.items);
+  });
+}
+
+function kbBlocksHaveContent(blocks) {
+  if (!Array.isArray(blocks) || !blocks.length) return false;
+  return blocks.some((block) => {
+    if (!block || typeof block !== 'object') return false;
+    const data = block.data || {};
+    if (block.type === 'paragraph' || block.type === 'header') {
+      return kbTextHasContent(data.text);
     }
-    return data;
-  } catch (error) {
-    return null;
-  }
-}
-
-function saveDraft(scope, data) {
-  try {
-    if (!data) { localStorage.removeItem(draftKey(scope)); return; }
-    localStorage.setItem(draftKey(scope), JSON.stringify({ ...data, savedAt: Date.now() }));
-  } catch (error) {
-    /* Приватный режим — черновики просто не работают. */
-  }
-}
-
-function clearDraft(scope) {
-  try { localStorage.removeItem(draftKey(scope)); } catch (error) { /* приватный режим */ }
-}
-
-/* Поля формы как объект `{name: value}` — годится и анонсам, и базе знаний. */
-function serializeFields(form) {
-  const data = {};
-  Array.from(form.elements).forEach((node) => {
-    if (!node.name || ['file', 'submit', 'button', 'reset'].includes(node.type)) return;
-    if (node.type === 'checkbox') { data[node.name] = node.checked; return; }
-    if (node.type === 'radio') {
-      if (node.checked || !(node.name in data)) data[node.name] = node.checked ? node.value : '';
-      return;
+    if (block.type === 'quote') {
+      return kbTextHasContent(data.text) || kbTextHasContent(data.caption);
     }
-    data[node.name] = node.value;
-  });
-  return data;
-}
-
-function applyFields(form, data) {
-  if (!data) return;
-  Array.from(form.elements).forEach((node) => {
-    if (!node.name || !(node.name in data)) return;
-    if (node.type === 'checkbox') { node.checked = Boolean(data[node.name]); return; }
-    if (node.type === 'radio') { node.checked = String(data[node.name]) === node.value; return; }
-    node.value = data[node.name] == null ? '' : String(data[node.name]);
-  });
-}
-
-function clearDraftNotice(form) {
-  form.querySelector('[data-draft-notice]')?.remove();
-}
-
-/* Плашка «черновик восстановлен» внутри формы. */
-function renderDraftNotice(form, scope, onClear) {
-  clearDraftNotice(form);
-  form.insertAdjacentHTML('afterbegin',
-    '<div class="draft-notice" data-draft-notice><span>Черновик восстановлен — можно продолжить с того же места.</span><button class="button button-quiet" type="button" data-draft-clear>Очистить</button></div>');
-  form.querySelector('[data-draft-clear]')?.addEventListener('click', () => {
-    clearDraft(scope);
-    clearDraftNotice(form);
-    if (onClear) onClear();
+    if (block.type === 'image') {
+      return Boolean(String(data.url || '').trim());
+    }
+    if (block.type === 'list' || block.type === 'checklist') {
+      return kbListItemsHaveContent(data.items);
+    }
+    if (block.type === 'table') {
+      return Array.isArray(data.content) && data.content.some(
+        (row) => Array.isArray(row) && row.some((cell) => kbTextHasContent(cell)),
+      );
+    }
+    return true;
   });
 }
 
-/* Автосохранение: debounce на ввод, а также на закрытие модалки и уход в фон
-   (мобильный сценарий «заблокировал телефон» модалку не закрывает). */
-function bindDraftAutosave(form, scope, serialize) {
-  if (!form || form.dataset.draftBound === scope) return;
-  form.dataset.draftBound = scope;
-  let timer = null;
-  const flush = () => {
-    if (timer) { clearTimeout(timer); timer = null; }
-    saveDraft(scope, serialize());
-  };
-  const schedule = () => {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(flush, 400);
-  };
-  form.addEventListener('input', schedule);
-  form.addEventListener('change', schedule);
-  form.closest('dialog')?.addEventListener('close', flush);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
-  window.addEventListener('pagehide', flush);
-  return flush;
+function kbContentJsonHasContent(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return false;
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.blocks)) {
+      return kbBlocksHaveContent(parsed.blocks);
+    }
+  } catch (error) {
+    /* Обычный текст или Markdown — не JSON. */
+  }
+  return true;
+}
+
+function kbDraftHasContent(draft) {
+  const f = draft && draft.fields;
+  if (!f || typeof f !== 'object') return false;
+  const textFields = [
+    'title', 'bean_description', 'pantone_custom', 'ttk', 'ingredients',
+    'serve_here', 'serve_here_photo', 'serve_takeaway', 'serve_takeaway_photo',
+    'drink_description', 'part_category_code', 'part_model', 'part_article',
+    'part_interval', 'part_purchase_url',
+  ];
+  if (textFields.some((name) => String(f[name] || '').trim() !== '')) return true;
+  if (kbContentJsonHasContent(f.content_json)) return true;
+  try {
+    const tags = JSON.parse(f.tags || '[]');
+    if (Array.isArray(tags) && tags.length > 0) return true;
+  } catch (error) { /* некорректный JSON тегов игнорируем */ }
+  const minStock = String(f.part_min_stock ?? '').trim();
+  if (minStock !== '' && minStock !== '1') return true;
+  return false;
 }
 
 /* --- Черновик «Описание напитков» (строки, шкалы, заметка, фото) --------- */
@@ -7283,6 +7358,12 @@ function resetDrinkDraftForm() {
   drinkState.photos = { latte_art: [], meme: [] };
   renderDrinkPreviews('latte_art');
   renderDrinkPreviews('meme');
+  if (drinkState.shift && drinkState.options) {
+    fillDrinkShift(drinkState.shift, drinkState.options);
+    refreshDrinkBaristas();
+    const row = document.querySelector('#drink-partner-row');
+    if (row && drinkState.shift.on_shift) row.hidden = true;
+  }
 }
 
 /* Есть ли в форме что сохранять: пустую форму черновиком не считаем, иначе
@@ -7299,22 +7380,32 @@ function drinkDraftHasContent(draft) {
 
 /* --- Подключение черновиков к формам ------------------------------------- */
 function setupFormDrafts() {
+  if (!window.NeftDrafts) return;
   const drinkForm = document.querySelector('#drink-form');
   if (drinkForm) {
-    drinkState.flushDraft = bindDraftAutosave(drinkForm, 'drink', () => {
-      const draft = serializeDrinkDraft();
-      return drinkDraftHasContent(draft) ? draft : null;
+    window.NeftDrafts.bind(drinkForm, 'drink', {
+      shouldTrack: () => !drinkState.loadingDraft,
+      serialize: serializeDrinkDraft,
+      hasContent: drinkDraftHasContent,
     });
+    drinkState.flushDraft = () => window.NeftDrafts.flush('drink');
   }
   const kbForm = document.querySelector('#kb-page-form');
   if (kbForm) {
-    // Правим существующую страницу — черновик не нужен и только мешает.
-    bindDraftAutosave(kbForm, 'kb', () => (kbForm.dataset.pageId ? null : { fields: serializeFields(kbForm) }));
+    // Правим существующую страницу — черновик нового поста не трогаем.
+    window.NeftDrafts.bind(kbForm, 'kb', {
+      shouldTrack: () => !kbForm.dataset.pageId,
+      serialize: () => ({ fields: window.NeftDrafts.serializeFields(kbForm) }),
+      hasContent: kbDraftHasContent,
+    });
   }
   const announcementForm = document.querySelector('#announcement-form');
   if (announcementForm) {
-    bindDraftAutosave(announcementForm, 'announcement',
-      () => (announcementForm.dataset.announcementId ? null : { fields: serializeFields(announcementForm) }));
+    window.NeftDrafts.bind(announcementForm, 'announcement', {
+      shouldTrack: () => !announcementForm.dataset.announcementId,
+      serialize: () => ({ fields: window.NeftDrafts.serializeFields(announcementForm) }),
+      hasContent: announcementDraftHasContent,
+    });
   }
 }
 
@@ -7529,6 +7620,7 @@ const drinkState = {
   items: [], points: [], authors: [], point: '', author: '', state: 'all',
   offset: 0, limit: 20, hasMore: false, loaded: false,
   options: null, shift: null, baristas: [], photos: { latte_art: [], meme: [] }, tab: 'feed',
+  loadingDraft: false, openSeq: 0,
   memes: { items: [], authors: [], author: '', offset: 0, limit: 30, hasMore: false, loaded: false, locked: [], lockedCount: 0 },
 };
 
@@ -8166,8 +8258,8 @@ async function openDrinkDialog() {
   if (container) container.innerHTML = '';
   const errorNode = document.querySelector('#drink-form-error');
   if (errorNode) errorNode.hidden = true;
-  if (form) clearDraftNotice(form);
-  const draft = readDraft('drink');
+  if (form) window.NeftDrafts?.clearNotice(form);
+  const draft = window.NeftDrafts?.read('drink', drinkDraftHasContent);
   drinkState.photos = { latte_art: [], meme: [] };
   drinkState.baristas = [];
   resetDrinkPhoto('latte_art');
@@ -8179,12 +8271,15 @@ async function openDrinkDialog() {
   if (toggle) { toggle.hidden = false; toggle.textContent = 'Выбрать вручную'; }
   const status = document.querySelector('#drink-shift');
   if (status) status.textContent = 'Определяем смену…';
+  const seq = ++drinkState.openSeq;
+  drinkState.loadingDraft = true;
   dialog.showModal();
   try {
     const [options, shift] = await Promise.all([
       api('/api/drink-descriptions/options'),
       api('/api/drink-descriptions/shift'),
     ]);
+    if (seq !== drinkState.openSeq || !dialog.open) return;
     drinkState.options = options;
     drinkState.shift = shift;
     drinkState.scales = Object.assign({}, DRINK_FALLBACK_SCALES, options.scales || {});
@@ -8192,9 +8287,12 @@ async function openDrinkDialog() {
     refreshDrinkBaristas();
     if (draft) {
       restoreDrinkDraft(draft);
-      if (form) renderDraftNotice(form, 'drink', resetDrinkDraftForm);
+      if (form) window.NeftDrafts?.renderNotice(form, 'drink', resetDrinkDraftForm);
+    } else {
+      addDrinkItemRow('черный кофе');
     }
   } catch (error) {
+    if (seq !== drinkState.openSeq || !dialog.open) return;
     if (errorNode) { errorNode.textContent = error.message; errorNode.hidden = false; }
     // Фоллбэк: даже без ответа сервера даём заполнить точку и напарника вручную.
     if (manualRow) manualRow.hidden = false;
@@ -8202,10 +8300,13 @@ async function openDrinkDialog() {
     refreshDrinkBaristas();
     if (draft) {
       restoreDrinkDraft(draft);
-      if (form) renderDraftNotice(form, 'drink', resetDrinkDraftForm);
+      if (form) window.NeftDrafts?.renderNotice(form, 'drink', resetDrinkDraftForm);
+    } else {
+      addDrinkItemRow('черный кофе');
     }
+  } finally {
+    if (seq === drinkState.openSeq) drinkState.loadingDraft = false;
   }
-  if (!draft) addDrinkItemRow('черный кофе');
 }
 
 function showDrinkError(message) {
@@ -8311,7 +8412,7 @@ async function submitDrinkForm(event) {
   if (submit) submit.disabled = true;
   try {
     const data = await api('/api/drink-descriptions', { method: 'POST', body: JSON.stringify(payload) });
-    clearDraft('drink');
+    window.NeftDrafts?.discard('drink');
     document.querySelector('#drink-dialog')?.close();
     const xp = data.xp ? Object.values(data.xp).reduce((sum, value) => sum + value, 0) : 0;
     const partnerXp = data.partner_xp
@@ -8384,6 +8485,7 @@ function applyDrinkTemplate(text) {
     setScale(milk, 'milk_drop', 'milk_drop', pick('молочная капля', 'капля'));
     setInput(milk, 'bouquet', pick('букет молока'));
   }
+  drinkState.flushDraft?.();
   showToast('Поля заполнены из текста — проверьте значения');
 }
 
@@ -8690,7 +8792,10 @@ function setupDrinks() {
   });
   const dialog = document.querySelector('#drink-dialog');
   if (!dialog) return;
-  document.querySelector('#drink-add-milk')?.addEventListener('click', () => addDrinkItemRow('кофе с молоком'));
+  document.querySelector('#drink-add-milk')?.addEventListener('click', () => {
+    addDrinkItemRow('кофе с молоком');
+    window.NeftDrafts?.schedule('drink');
+  });
   const items = document.querySelector('#drink-items');
   items?.addEventListener('click', (event) => {
     if (!event.target.closest('.drink-item-remove')) return;
@@ -8700,6 +8805,7 @@ function setupDrinks() {
     }
     event.target.closest('.drink-item-form')?.remove();
     drinkSyncEspresso();
+    window.NeftDrafts?.schedule('drink');
   });
   items?.addEventListener('change', (event) => {
     if (event.target.matches('[data-drink-field="is_espresso_recipe"]')) drinkSyncEspresso();

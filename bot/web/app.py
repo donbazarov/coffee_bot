@@ -137,7 +137,7 @@ def _static_version() -> str:
     """
     digest = hashlib.sha1()
     for name in (
-        "fonts.css", "theme-boot.js", "app.css", "app.js", "pwa-install.js",
+        "fonts.css", "theme-boot.js", "app.css", "drafts.js", "app.js", "pwa-install.js",
         "chat.js", "touch.js", "sw.js", "login-wait.js", "iiko.js", "analytics.js",
         "stories/app.js", "stories/styles.css",
         # 3D-модель медали и вендорный бандл model-viewer: имена файлов не

@@ -67,6 +67,7 @@
 | Файл | Назначение |
 | --- | --- |
 | `templates/index.html` | единственный SPA-шаблон: все экраны (`section.view`), диалоги, спрайт иконок `#i-*` |
+| `static/drafts.js` | движок черновиков форм в `localStorage` (`window.NeftDrafts`): анонсы, база знаний, описания напитков |
 | `static/app.js` | вся логика SPA (~8.5k строк): роутинг экранов, `api()`, фичи |
 | `static/app.css` | стили, включая тему Liquid Glass |
 | `static/chat.js` | логика чата |
