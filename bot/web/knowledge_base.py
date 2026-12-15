@@ -44,7 +44,7 @@ from starlette.concurrency import run_in_threadpool
 
 from bot.database.models import engine
 from bot.web import maintenance, modules, notifications, page_links
-from bot.web.deps import require_permission_csrf, require_user
+from bot.web.deps import require_any_permission_csrf, require_permission_csrf, require_user
 
 logger = logging.getLogger("bot.web.knowledge_base")
 
@@ -787,6 +787,24 @@ def kb_list_pages(category: str | None = None, q: str | None = None,
     }
 
 
+def search_link_targets(database_engine: Engine, query: str | None = None, limit: int = 8) -> list[dict[str, Any]]:
+    """Подсказки страниц БЗ для ссылок через `@`."""
+    limit = max(1, min(int(limit or 8), 20))
+    needle = (query or "").strip().lower()
+    items = list_pages(database_engine, None, query)
+    if needle:
+        items.sort(key=lambda item: _link_rank(str(item["title"]), needle))
+    return [
+        {
+            "id": item["id"],
+            "title": item["title"],
+            "category": item["category"],
+            "category_label": _section_label(item["category"]),
+        }
+        for item in items[:limit]
+    ]
+
+
 @kb_router.get("/link-targets")
 def kb_link_targets(q: str | None = None, limit: int = 8,
                     _: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
@@ -797,22 +815,7 @@ def kb_link_targets(q: str | None = None, limit: int = 8,
     но результаты сортируем по релевантности: совпадение в заголовке важнее
     совпадения по тегу, иначе в короткий список попадало бы «не то».
     """
-    limit = max(1, min(int(limit), 20))
-    needle = (q or "").strip().lower()
-    items = list_pages(engine, None, q)
-    if needle:
-        items.sort(key=lambda item: _link_rank(str(item["title"]), needle))
-    return {
-        "items": [
-            {
-                "id": item["id"],
-                "title": item["title"],
-                "category": item["category"],
-                "category_label": _section_label(item["category"]),
-            }
-            for item in items[:limit]
-        ],
-    }
+    return {"items": search_link_targets(engine, q, limit)}
 
 
 @kb_router.get("/pages/{page_id}")
@@ -968,7 +971,7 @@ def kb_photo(filename: str, _: dict[str, Any] = Depends(require_user)):
 
 @kb_router.post("/photos")
 async def kb_upload_photo(request: Request,
-                          _: dict[str, Any] = Depends(require_permission_csrf("kb_edit"))) -> dict[str, Any]:
+                          _: dict[str, Any] = Depends(require_any_permission_csrf("kb_edit", "announcements"))) -> dict[str, Any]:
     """Тело запроса — сам файл изображения (без multipart), как у фото оценок."""
     data = await request.body()
     if not data or len(data) > KB_PHOTO_MAX_BYTES:

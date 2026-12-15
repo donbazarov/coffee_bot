@@ -3691,6 +3691,7 @@ const announcementsState = {
   canPublish: false,
   filter: IMPORTANT_FILTER,
 };
+let announcementEditor = null;
 
 /* Слайд-шоу на главной: один анонс за раз. */
 const slideshow = { index: 0, timer: null, items: [], paused: false };
@@ -3710,12 +3711,21 @@ function announcementTime(iso) {
   return date.toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
-/* Текст анонса: экранируем, затем подставляем ссылки на статьи БЗ и обычные
-   URL. `white-space: pre-line` на карточке сохраняет переводы строк как есть. */
+/* Текст анонса: компактный инлайн (для превью и задач) и богатый рендер
+   блоков Editor.js / Markdown (для ленты анонсов). */
 function announcementBodyMarkup(text) {
   if (!text) return '';
-  return kbLinkify(escapeHtml(text))
-    .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+  return window.NeftRichEditor.inlinePlainMarkup(text);
+}
+
+function announcementPreviewMarkup(text) {
+  if (!text) return '';
+  return window.NeftRichEditor.inlinePlainMarkup(text);
+}
+
+function announcementRichMarkup(text) {
+  if (!text) return '';
+  return window.NeftRichEditor.renderRichHtml(text);
 }
 
 function announcementMarkup(item, options = {}) {
@@ -3739,12 +3749,20 @@ function announcementMarkup(item, options = {}) {
        </div>`
     : '';
   const meta = `${escapeHtml(announcementTime(item.created_at))}${item.actor ? ` · ${escapeHtml(item.actor)}` : ''}`;
+  const bodyHtml = item.body
+    ? (options.preview ? announcementPreviewMarkup(item.body) : announcementRichMarkup(item.body))
+    : '';
+  const bodyBlock = bodyHtml
+    ? (options.preview
+      ? `<p class="announcement-body">${bodyHtml}</p>`
+      : `<div class="announcement-body kb-content" data-media-gallery>${bodyHtml}</div>`)
+    : '';
   return `
     <article class="announcement ${item.is_read ? '' : 'is-unread'} ${item.pinned ? 'is-pinned' : ''}"
              style="--announcement-color: ${escapeHtml(color)}"
              data-announcement-id="${item.id}" data-category="${escapeHtml(item.category)}">
       <header class="announcement-top"><h4 class="announcement-title">${escapeHtml(item.title)}</h4></header>
-      ${item.body ? `<p class="announcement-body">${announcementBodyMarkup(item.body)}</p>` : ''}
+      ${bodyBlock}
       ${gallery}
       <footer class="announcement-foot">
         <div class="announcement-tags">${pin}<span class="announcement-chip">${escapeHtml(announcementCategoryLabel(item.category))}</span>${when}</div>
@@ -3910,7 +3928,7 @@ function renderAnnouncementsPreview() {
   if (slideshow.index >= slideshow.items.length) slideshow.index = 0;
   const total = slideshow.items.length;
   const slides = slideshow.items
-    .map((item) => `<article class="announcement-slide">${announcementMarkup(item)}</article>`)
+    .map((item) => `<article class="announcement-slide">${announcementMarkup(item, { preview: true })}</article>`)
     .join('');
   const nav = total > 1
     ? `<div class="slideshow-nav"><button class="icon-button" type="button" data-slide-step="-1" aria-label="Предыдущий анонс"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button><span class="slideshow-count" data-slide-count>${slideshow.index + 1} / ${total}</span><button class="icon-button" type="button" data-slide-step="1" aria-label="Следующий анонс"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button></div>${'<div class="slideshow-dots">' + slideshow.items.map((item, index) => `<button type="button" class="slideshow-dot" data-slide="${index}" aria-label="Анонс ${index + 1}"></button>`).join('') + '</div>'}`
@@ -3988,9 +4006,13 @@ function openAnnouncementDialog(item = null) {
     window.NeftDrafts.renderNotice(form, 'announcement', () => {
       form.reset();
       form.elements.category.value = defaultCategory;
+      announcementEditor?.destroy();
+      announcementEditor?.syncMode(true);
     });
   }
+  announcementEditor?.destroy();
   dialog.showModal();
+  announcementEditor?.syncMode(true);
 }
 
 function openCategoryDialog(item = null) {
@@ -4013,13 +4035,30 @@ function openCategoryDialog(item = null) {
 
 /* Клик по карточке открывает анонс в разделе «Анонсы» и подсвечивает его. */
 async function openAnnouncementCard(id) {
+  const numeric = Number(id);
+  if (!numeric) return;
   announcementsState.filter = 'all';
   setView('announcements');
   await openAnnouncements();
   // Целимся сначала в полный список: в превью на «Обзоре» те же id, но
   // карточка может быть на невидимом слайде, и подсветка была бы не видна.
-  const target = document.querySelector(`#announcements-list [data-announcement-id="${id}"]`)
-    || document.querySelector(`[data-announcement-id="${id}"]`);
+  let target = document.querySelector(`#announcements-list [data-announcement-id="${numeric}"]`)
+    || document.querySelector(`[data-announcement-id="${numeric}"]`);
+  if (!target) {
+    try {
+      const data = await api(`/api/announcements/${numeric}`);
+      if (data && data.item) {
+        const exists = announcementsState.items.some((entry) => Number(entry.id) === numeric);
+        if (!exists) announcementsState.items.push(data.item);
+        renderAnnouncements();
+        target = document.querySelector(`#announcements-list [data-announcement-id="${numeric}"]`)
+          || document.querySelector(`[data-announcement-id="${numeric}"]`);
+      }
+    } catch (error) {
+      showToast('Анонс удалён или не найден');
+      return;
+    }
+  }
   if (!target) return;
   target.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
   target.classList.add('is-highlighted');
@@ -4638,6 +4677,7 @@ function setupAnnouncements() {
     if (remove) {
       try {
         await api(`/api/announcements/${remove.dataset.announcementDelete}`, { method: 'DELETE' });
+        window.NeftRichEditor?.clearLinkCache();
         await loadAnnouncements();
         showToast('Анонс удалён');
       } catch (error) { showToast(error.message); }
@@ -4663,38 +4703,62 @@ function setupAnnouncements() {
 
     if (event.target.closest('#announcements-read-all')) { await markAnnouncementsRead(); return; }
 
-    // Важно: проверяем последним — кнопки внутри карточки уже обработаны выше.
+    // Важно: проверяем последним — ссылки, фото и кнопки уже обработаны выше,
+    // а клик в ленте `#announcements-list` не должен перескакивать (текст можно выделять).
+    if (event.target.closest('a, button, [data-media-url]')) return;
     const card = event.target.closest('[data-announcement-id]');
-    if (card) openAnnouncementCard(Number(card.dataset.announcementId));
+    if (card && !card.closest('#announcements-list')) openAnnouncementCard(Number(card.dataset.announcementId));
   });
 
   const dialog = document.querySelector('#announcement-dialog');
   const form = document.querySelector('#announcement-form');
   const errorNode = document.querySelector('#announcement-form-error');
+  const submitButton = document.querySelector('#announcement-submit');
+  if (dialog && form && window.NeftRichEditor) {
+    announcementEditor = window.NeftRichEditor.createEditor({
+      dialog,
+      form,
+      textarea: form.elements.body,
+      mount: document.querySelector('#announcement-editor'),
+      fallback: document.querySelector('#announcement-editor-fallback'),
+      toolbar: document.querySelector('#announcement-toolbar'),
+      colorText: document.querySelector('#announcement-color-text'),
+      colorTextChip: document.querySelector('#announcement-color-text-chip'),
+      colorBg: document.querySelector('#announcement-color-bg'),
+      colorBgChip: document.querySelector('#announcement-color-bg-chip'),
+      placeholder: 'Текст анонса или нажмите «+» слева…',
+      draftScope: 'announcement',
+      shouldSyncDraft: () => !form.dataset.announcementId,
+    }).bind();
+  }
   document.querySelector('#announcements-add')?.addEventListener('click', () => openAnnouncementDialog(null));
   form?.addEventListener('submit', async (event) => {
     event.preventDefault();
     const current = event.currentTarget;
+    if (errorNode) errorNode.hidden = true;
     const payload = Object.fromEntries(new FormData(current).entries());
     payload.pinned = Boolean(current.elements.pinned?.checked);
+    payload.body = announcementEditor ? await announcementEditor.collect() : String(payload.body || '');
     const id = current.dataset.announcementId;
+    if (submitButton) submitButton.disabled = true;
     try {
       if (id) await api(`/api/announcements/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
       else await api('/api/announcements', { method: 'POST', body: JSON.stringify(payload) });
+      announcementEditor?.cancelSync();
+      window.NeftRichEditor?.clearLinkCache();
       if (!id) window.NeftDrafts?.discard('announcement');
       dialog?.close();
       await loadAnnouncements();
       showToast(id ? 'Анонс обновлён' : 'Анонс опубликован');
     } catch (error) {
       if (errorNode) { errorNode.textContent = error.message; errorNode.hidden = false; }
+    } finally {
+      if (submitButton) submitButton.disabled = false;
     }
   });
   // Закрытие — только кнопками .dialog-close: клик по краю окна не должен
   // закрывать форму (на десктопе это сплошные случайные промахи).
   document.querySelectorAll('#announcement-dialog .dialog-close').forEach((button) => button.addEventListener('click', () => dialog?.close()));
-  // Ссылки на статьи: `@` в тексте анонса ищет страницу базы знаний.
-  attachPageLinkSuggest(document.querySelector('#announcement-form textarea[name="body"]'), 'textarea');
-  dialog?.addEventListener('close', pageLinkClose);
 
   const categoryDialog = document.querySelector('#announcement-category-dialog');
   const categoryForm = document.querySelector('#announcement-category-form');
@@ -5443,192 +5507,24 @@ function kbPartMarkup(part) {
   return `<div class="kb-fields">${kbFieldMarkup('Категория', part.category_label)}${kbFieldMarkup('Модель', part.model)}${kbFieldMarkup('Артикул', part.article)}${kbFieldMarkup('Периодичность замены', interval)}${kbFieldMarkup('Минимальный остаток', String(part.min_stock ?? 0))}</div>${purchase}<div class="kb-part-foot">${qr}<span class="kb-badge kb-badge-muted">${swatch}${escapeHtml(part.category_label || 'Без категории')}</span></div>`;
 }
 
-/* --- Рендер содержимого страницы -----------------------------------------
-   Хранимый текст — Markdown с набором безопасных токенов форматирования,
-   которые вставляет тулбар: **жирный**, *курсив*, «### » заголовок, списки
-   «* » и «1. », цитата «> », цвет [color:#hex]…[/color], фон
-   [bg:#hex]…[/bg] и выравнивание [center|right|left]…[/…]. Произвольный HTML
-   не допускается: сначала всё экранируется, затем подставляются только наши
-   теги (значение цвета проходит проверку на HEX). */
-
-const KB_INLINE_HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const KB_BLOCK_PREFIX = /^(\s*)(?:#{1,3}\s+|[*-]\s+|\d+\.\s+|>\s?)/;
-
-/* Ссылка на другую статью. В тексте живёт маркер `@[Заголовок](kb:12)` — его
-   вставляет подсказка по `@`; на экране это ссылка в раздел «База знаний».
-   Подпись — свободный текст: `@[статье о чае](kb:3)` совершенно законно, переход
-   всё равно по id, и при сохранении подпись не переписывается.
-   Формат единый для статей, анонсов и чата, поэтому и рендер один — `kbLinkify`.
-   Маркер текстовый намеренно: он переживает и Markdown-строку, и блоки
-   Editor.js, и обычный `TEXT` в базе без правок санитайзера. */
-const KB_PAGE_LINK_RE = /@\[([^\]\n]{1,200})\]\(kb:(\d{1,12})\)/g;
+/* --- Рендер содержимого страницы и ссылки `@` (логика в rich-editor.js) -- */
 
 function kbPageHref(id) {
-  return `/?view=kb&page=${Number(id)}`;
+  return window.NeftRichEditor.kbPageHref(id);
 }
 
-/* Подпись по умолчанию при вставке — заголовок статьи. В готовом тексте её
-   можно переписать руками; чистим только символы, ломающие разбор и HTML
-   (`&`/`<` в блоках Editor.js дали бы двойное экранирование). */
-function kbPageLinkTitle(value) {
-  const title = String(value == null ? '' : value)
-    .replace(/[\[\]()<>&\r\n]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 120);
-  return title || 'Страница';
+function kbPageLinkTitle(value, fallback = 'Страница') {
+  return window.NeftRichEditor.cleanLinkTitle(value, fallback);
 }
 
-/* Маркеры → ссылки. На вход — уже экранированный текст: HTML не пере-экранируем.
-   `@` из маркера на экран не выводим: читателю достаточно иконки статьи и
-   подписи, а символ `@` выглядел как упоминание сотрудника. */
-function kbLinkify(text) {
-  const value = String(text == null ? '' : text);
-  if (!value.includes('@[')) return value;
-  return value.replace(KB_PAGE_LINK_RE, (match, title, id) =>
-    `<a class="neft-page-link" href="${kbPageHref(id)}" data-kb-page="${Number(id)}"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>${title}</a>`);
-}
-
-function kbInlineFormat(text) {
-  const html = text
-    .replace(/\[color:(#[0-9a-fA-F]{3,8})\]([\s\S]*?)\[\/color\]/g, (match, hex, inner) => (KB_INLINE_HEX.test(hex) ? `<span style="color:${hex}">${inner}</span>` : inner))
-    .replace(/\[bg:(#[0-9a-fA-F]{3,8})\]([\s\S]*?)\[\/bg\]/g, (match, hex, inner) => (KB_INLINE_HEX.test(hex) ? `<span style="background:${hex}">${inner}</span>` : inner))
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
-  return kbLinkify(html);
-}
-
-function kbContentToHtml(text) {
-  const lines = escapeHtml(text).replace(/\r\n?/g, '\n').split('\n');
-  const parts = [];
-  let list = null;
-  const closeList = () => { if (list) { parts.push(`</${list}>`); list = null; } };
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line) { closeList(); continue; }
-    let align = '';
-    let body = line;
-    const openAlign = body.match(/^\[(center|right|left)\]/i);
-    const closeAlign = body.match(/\[\/(center|right|left)\]$/i);
-    if (openAlign && closeAlign && openAlign[1].toLowerCase() === closeAlign[1].toLowerCase()) {
-      align = ` style="text-align:${openAlign[1].toLowerCase()}"`;
-      body = body.slice(openAlign[0].length, body.length - closeAlign[0].length).trim();
-    }
-    const heading = body.match(/^(#{1,3})\s+(.*)$/);
-    const bullet = body.match(/^[*-]\s+(.*)$/);
-    const numbered = body.match(/^\d+\.\s+(.*)$/);
-    const quote = body.match(/^&gt;\s?(.*)$/);
-    if (heading) {
-      closeList();
-      const tag = ['h2', 'h3', 'h4'][heading[1].length - 1] || 'h4';
-      parts.push(`<${tag}${align}>${kbInlineFormat(heading[2])}</${tag}>`);
-    } else if (bullet) {
-      if (list !== 'ul') { closeList(); parts.push('<ul>'); list = 'ul'; }
-      parts.push(`<li>${kbInlineFormat(bullet[1])}</li>`);
-    } else if (numbered) {
-      if (list !== 'ol') { closeList(); parts.push('<ol>'); list = 'ol'; }
-      parts.push(`<li>${kbInlineFormat(numbered[1])}</li>`);
-    } else if (quote) {
-      closeList();
-      parts.push(`<blockquote>${kbInlineFormat(quote[1])}</blockquote>`);
-    } else {
-      closeList();
-      parts.push(`<p${align}>${kbInlineFormat(body)}</p>`);
-    }
-  }
-  closeList();
-  return parts.join('');
-}
-
-/* Безопасный инлайн-рендер содержимого блока: сначала экранируем ВСЁ, затем
-   возвращаем только простые теги, которые ставит Editor.js и его тулбар. */
-function kbSanitizeInline(value) {
-  const escaped = escapeHtml(String(value == null ? '' : value));
-  const html = escaped
-    .replace(/&lt;(\/?)(b|strong|i|em|u|s|code|mark|br|sub|sup)(\s*\/?)&gt;/gi, '<$1$2$3>')
-    .replace(/&lt;a href=&quot;(https?:\/\/[^"&]+)&quot;&gt;/gi, '<a href="$1" target="_blank" rel="noopener noreferrer">')
-    .replace(/&lt;\/a&gt;/gi, '</a>');
-  return kbLinkify(html);
-}
-
-/* Картинку из блока принимаем только с нашего фото-эндпоинта (или data:image) —
-   произвольные URL и инъекции в src не пропускаем. */
-function kbSafeMediaUrl(value) {
-  const url = String(value == null ? '' : value).trim();
-  if (/^\/api\/kb\/photos\/[0-9a-f]{32}\.webp$/.test(url)) return url;
-  if (/^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(url)) return url;
-  return '';
-}
-
-/* Режим чтения: JSON-блоки Editor.js → безопасный HTML для бариста и стажёров
-   (управляющие роли видят те же блоки, но в интерактивном редакторе). */
-function kbBlocksToHtml(blocks) {
-  if (!Array.isArray(blocks)) return '';
-  const parts = [];
-  for (const block of blocks) {
-    if (!block || typeof block !== 'object') continue;
-    const data = block.data || {};
-    const type = block.type;
-    if (type === 'header') {
-      const level = Math.min(4, Math.max(2, Number(data.level) || 2));
-      parts.push(`<h${level}>${kbSanitizeInline(data.text)}</h${level}>`);
-    } else if (type === 'paragraph') {
-      parts.push(`<p>${kbSanitizeInline(data.text)}</p>`);
-    } else if (type === 'list') {
-      const tag = data.style === 'ordered' ? 'ol' : 'ul';
-      const items = Array.isArray(data.items) ? data.items : [];
-      const rows = items.map((item) => `<li>${kbSanitizeInline(typeof item === 'string' ? item : (item && item.content) || '')}</li>`).join('');
-      parts.push(`<${tag}>${rows}</${tag}>`);
-    } else if (type === 'checklist') {
-      const items = Array.isArray(data.items) ? data.items : [];
-      const rows = items.map((item) => {
-        const checked = item && item.checked ? ' is-checked' : '';
-        return `<li class="kb-check${checked}"><span class="kb-check-box" aria-hidden="true"></span>${kbSanitizeInline((item && item.text) || '')}</li>`;
-      }).join('');
-      parts.push(`<ul class="kb-checklist">${rows}</ul>`);
-    } else if (type === 'table') {
-      const rows = Array.isArray(data.content) ? data.content : [];
-      const withHeadings = Boolean(data.withHeadings);
-      const body = rows.map((row, index) => {
-        const cell = withHeadings && index === 0 ? 'th' : 'td';
-        const cells = (Array.isArray(row) ? row : []).map((value) => `<${cell}>${kbSanitizeInline(value)}</${cell}>`).join('');
-        return `<tr>${cells}</tr>`;
-      }).join('');
-      parts.push(`<div class="kb-table-wrap"><table>${body}</table></div>`);
-    } else if (type === 'quote') {
-      const caption = data.caption ? `<cite>${escapeHtml(String(data.caption))}</cite>` : '';
-      parts.push(`<blockquote>${kbSanitizeInline(data.text)}${caption}</blockquote>`);
-    } else if (type === 'delimiter') {
-      parts.push('<div class="kb-delimiter" role="presentation">***</div>');
-    } else if (type === 'image') {
-      const url = kbSafeMediaUrl(data.url);
-      if (url) {
-        const caption = data.caption ? `<figcaption>${escapeHtml(String(data.caption))}</figcaption>` : '';
-        parts.push(`<figure class="kb-image"><img src="${escapeHtml(url)}" alt="${escapeHtml(String(data.caption || ''))}" loading="lazy" data-media-url="${escapeHtml(url)}">${caption}</figure>`);
-      }
-    }
-  }
-  return parts.join('');
+function kbLinkify(text, options) {
+  return window.NeftRichEditor.linkify(text, options);
 }
 
 /* Тело страницы (wiki/standards): новый формат — блоки Editor.js, легаси —
    Markdown-строка или JSON с полем text. Рендерим читаемо в обоих случаях. */
 function kbBodyMarkup(page) {
-  const raw = page.content_json;
-  if (!raw) return '';
-  let parsed = null;
-  try { parsed = JSON.parse(raw); } catch (error) { parsed = null; }
-  let html;
-  if (parsed && typeof parsed === 'object' && Array.isArray(parsed.blocks)) {
-    html = kbBlocksToHtml(parsed.blocks);
-  } else {
-    let text = raw;
-    if (typeof parsed === 'string') text = parsed;
-    else if (parsed && typeof parsed === 'object' && typeof parsed.text === 'string') text = parsed.text;
-    else if (parsed && typeof parsed === 'object') text = JSON.stringify(parsed, null, 2);
-    html = kbContentToHtml(text);
-  }
+  const html = window.NeftRichEditor.renderRichHtml(page.content_json);
   if (!html) return '';
   return `<div class="kb-field"><p class="kb-field-label">Содержимое</p><div class="kb-field-value kb-content">${html}</div></div>`;
 }
@@ -5888,20 +5784,6 @@ async function openKbPageFromLink(id) {
     window.history.replaceState({}, '', kbPageHref(numeric));
   } catch (error) { /* file:// и приватный режим — просто не пишем адрес */ }
 }
-
-/* Делегированный клик: ссылки на статьи живут в статьях, анонсах и чате.
-   Ctrl/Cmd/Shift не перехватываем — браузер откроет ссылку в новой вкладке. */
-document.addEventListener('click', (event) => {
-  const target = event.target instanceof Element ? event.target : null;
-  const link = target && target.closest('[data-kb-page]');
-  if (!link || event.defaultPrevented) return;
-  if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  // Ссылка на статью — это переход, а не клик по карточке анонса или сообщению:
-  // обработчик карточки подписан на document позже, гасим его для этого клика.
-  event.stopImmediatePropagation();
-  openKbPageFromLink(link.dataset.kbPage);
-});
 
 /* Рисует палитру Pantone свотчами + кнопку «Другое» (единый источник — KB_PANTONE). */
 function kbRenderPantone() {
@@ -6186,6 +6068,7 @@ async function submitKbForm(event) {
       showToast('Страница создана');
     }
     kbCancelEditorSync();
+    window.NeftRichEditor?.clearLinkCache();
     if (!pageId) window.NeftDrafts?.discard('kb');
     document.querySelector('#kb-page-dialog')?.close();
     await loadKnowledgeBase();
@@ -6204,6 +6087,7 @@ async function deleteKbPage(id) {
   if (!window.confirm(`Удалить «${name}»? Действие необратимо.`)) return;
   try {
     await api(`/api/kb/pages/${id}`, { method: 'DELETE' });
+    window.NeftRichEditor?.clearLinkCache();
     showToast('Страница удалена');
     kbState.current = null;
     kbState.selectedId = null;
@@ -6214,456 +6098,69 @@ async function deleteKbPage(id) {
   }
 }
 
-/* --- Форматирование текста страницы (Markdown-тулбар) --------------------- */
+/* --- Редактор текста страницы и ссылки `@` (логика в rich-editor.js) ----- */
 
-let kbEditorBound = false;
 let kbPhotosBound = false;
 let kbTagsBound = false;
-// Теги текущего диалога (строки) и инстанс блочного редактора Editor.js.
 let kbDialogTags = [];
-let kbEditorInstance = null;
-let kbEditorSyncTimer = null;
-let kbEditorSyncSeq = 0;
+let kbRichEditor = null;
 
 function kbCancelEditorSync() {
-  if (kbEditorSyncTimer) {
-    clearTimeout(kbEditorSyncTimer);
-    kbEditorSyncTimer = null;
-  }
-  kbEditorSyncSeq += 1;
+  kbRichEditor?.cancelSync();
 }
 
-async function kbSyncEditorToTextarea() {
-  const form = document.querySelector('#kb-page-form');
-  const dialog = document.querySelector('#kb-page-dialog');
-  const textarea = form ? form.elements.content_json : null;
-  if (!kbEditorInstance || !dialog || !dialog.open || !form || form.dataset.pageId || !textarea) return;
-  const seq = ++kbEditorSyncSeq;
-  try {
-    const data = await kbEditorInstance.save();
-    if (seq !== kbEditorSyncSeq || !kbEditorInstance || !dialog.open || form.dataset.pageId) return;
-    const blocks = (data && data.blocks) || [];
-    textarea.value = kbBlocksHaveContent(blocks)
-      ? JSON.stringify({ time: Date.now(), blocks, version: '2.31.7' })
-      : '';
-    window.NeftDrafts?.schedule('kb');
-  } catch (error) {
-    /* Editor.js мог быть закрыт или ещё не инициализирован */
-  }
-}
-
-function kbScheduleEditorSync() {
-  const form = document.querySelector('#kb-page-form');
-  if (!kbEditorInstance || !form || form.dataset.pageId) return;
-  if (kbEditorSyncTimer) clearTimeout(kbEditorSyncTimer);
-  kbEditorSyncTimer = setTimeout(() => {
-    kbEditorSyncTimer = null;
-    kbSyncEditorToTextarea();
-  }, 250);
-}
-
-/* Обновляет индикаторы цвета на кнопках тулбара под текущие значения пикеров. */
-function syncKbToolChips() {
-  const pairs = [['#kb-color-text', '#kb-color-text-chip'], ['#kb-color-bg', '#kb-color-bg-chip']];
-  for (const [inputId, chipId] of pairs) {
-    const input = document.querySelector(inputId);
-    const chip = document.querySelector(chipId);
-    if (input && chip) chip.style.setProperty('--swatch', input.value);
-  }
-}
-
-function kbSetSelection(textarea, start, end) {
-  textarea.focus();
-  textarea.setSelectionRange(start, end);
-}
-
-/* Оборачивает выделение обёртками before/after; при пустом выделении подставляет
-   плейсхолдер, чтобы было видно, что именно форматируется. */
-function kbWrapSelection(textarea, before, after, placeholder) {
-  const start = textarea.selectionStart;
-  const end = textarea.selectionEnd;
-  const selected = textarea.value.slice(start, end) || placeholder || '';
-  textarea.setRangeText(before + selected + after, start, end, 'end');
-  const selStart = start + before.length;
-  kbSetSelection(textarea, selStart, selStart + selected.length);
-}
-
-/* Префиксует каждую строку выделения блочным маркером (список, заголовок,
-   цитата), попутно снимая прежний маркер — типы не наслаиваются. */
-function kbPrefixLines(textarea, prefix) {
-  const start = textarea.value.lastIndexOf('\n', textarea.selectionStart - 1) + 1;
-  let end = textarea.value.indexOf('\n', textarea.selectionEnd);
-  if (end === -1) end = textarea.value.length;
-  const block = textarea.value.slice(start, end);
-  const insert = block.split('\n')
-    .map((line) => `${prefix}${line.replace(KB_BLOCK_PREFIX, '$1')}`)
-    .join('\n');
-  textarea.setRangeText(insert, start, end, 'end');
-  kbSetSelection(textarea, start, start + insert.length);
-}
-
-/* Снимает Markdown-разметку и токены форматирования с выделения (или строки). */
-function kbClearFormatting(textarea) {
-  let start = textarea.selectionStart;
-  let end = textarea.selectionEnd;
-  if (start === end) {
-    start = textarea.value.lastIndexOf('\n', start - 1) + 1;
-    let lineEnd = textarea.value.indexOf('\n', end);
-    if (lineEnd === -1) lineEnd = textarea.value.length;
-    end = lineEnd;
-  }
-  const cleaned = textarea.value.slice(start, end)
-    .replace(/\[color:#[0-9a-fA-F]{3,8}\]/gi, '').replace(/\[\/color\]/gi, '')
-    .replace(/\[bg:#[0-9a-fA-F]{3,8}\]/gi, '').replace(/\[\/bg\]/gi, '')
-    .replace(/\[\/?(?:center|right|left)\]/gi, '')
-    .replace(/\*\*/g, '').replace(/`/g, '')
-    .replace(/\*([^*\n]+)\*/g, '$1')
-    .replace(/^(\s*)(?:#{1,3}\s+|[*-]\s+|\d+\.\s+|>\s?)/gm, '$1');
-  textarea.setRangeText(cleaned, start, end, 'end');
-  kbSetSelection(textarea, start, start + cleaned.length);
-}
-
-/* Применяет инструмент тулбара к textarea. */
-function kbApplyFormat(textarea, cmd, color) {
-  if (!textarea) return;
-  if (cmd === 'bold') kbWrapSelection(textarea, '**', '**', 'текст');
-  else if (cmd === 'italic') kbWrapSelection(textarea, '*', '*', 'текст');
-  else if (cmd === 'heading') kbPrefixLines(textarea, '### ');
-  else if (cmd === 'ul') kbPrefixLines(textarea, '* ');
-  else if (cmd === 'ol') kbPrefixLines(textarea, '1. ');
-  else if (cmd === 'quote') kbPrefixLines(textarea, '> ');
-  else if (cmd === 'color') kbWrapSelection(textarea, `[color:${color}]`, '[/color]', 'текст');
-  else if (cmd === 'bg') kbWrapSelection(textarea, `[bg:${color}]`, '[/bg]', 'текст');
-  else if (cmd === 'align-left' || cmd === 'align-center' || cmd === 'align-right') {
-    const side = cmd.slice('align-'.length);
-    kbWrapSelection(textarea, `[${side}]`, `[/${side}]`, 'текст');
-  } else if (cmd === 'clear') kbClearFormatting(textarea);
-  window.NeftDrafts?.schedule('kb');
-}
-
-/* Подключает тулбар редактора к textarea страницы. */
 function setupKbEditor() {
-  const toolbar = document.querySelector('#kb-toolbar');
-  const textarea = document.querySelector('#kb-page-form textarea[name="content_json"]');
-  if (!toolbar || !textarea || kbEditorBound) return;
-  kbEditorBound = true;
-  toolbar.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-kb-cmd]');
-    if (!button) return;
-    event.preventDefault();
-    kbApplyFormat(textarea, button.dataset.kbCmd);
-  });
-  const textColor = document.querySelector('#kb-color-text');
-  const bgColor = document.querySelector('#kb-color-bg');
-  textColor?.addEventListener('change', () => { kbApplyFormat(textarea, 'color', textColor.value); syncKbToolChips(); });
-  bgColor?.addEventListener('change', () => { kbApplyFormat(textarea, 'bg', bgColor.value); syncKbToolChips(); });
-  syncKbToolChips();
-  // Ссылки через `@`: в системных разделах («Зерно»/«Напитки») статья пишется
-  // в этом textarea, поэтому подсказка нужна именно здесь.
-  attachPageLinkSuggest(textarea, 'textarea');
-  document.querySelector('#kb-editor')?.addEventListener('focusout', () => {
-    if (kbEditorInstance) kbSyncEditorToTextarea();
-  });
-}
-
-/* --- Блок-редактор страниц (Editor.js, локальный вендоринг) ---------------
-   Интерактивный редактор поднимаем только для wiki/standards и только когда
-   библиотека загрузилась (управляющие роли). Иначе остаётся прежняя textarea. */
-
-/* Кастомный Image Tool: грузит фото на штатный `POST /api/kb/photos`
-   (raw body + CSRF) и вставляет блок с нашим URL — без multipart. */
-class KbImageTool {
-  constructor({ data }) {
-    this.data = { url: (data && data.url) || '', caption: (data && data.caption) || '' };
-  }
-
-  static get toolbox() {
-    return {
-      title: 'Фото',
-      icon: '<svg width="17" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>',
-    };
-  }
-
-  render() {
-    const wrap = document.createElement('div');
-    wrap.className = 'kb-image-tool';
-    if (this.data.url) wrap.appendChild(this._figure());
-    const label = document.createElement('label');
-    label.className = 'kb-photo-pick';
-    label.textContent = this.data.url ? 'Заменить фото' : 'Загрузить фото';
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    label.appendChild(input);
-    const status = document.createElement('p');
-    status.className = 'kb-image-tool-status';
-    input.addEventListener('change', () => this._upload(input.files && input.files[0], wrap));
-    wrap.appendChild(label);
-    wrap.appendChild(status);
-    return wrap;
-  }
-
-  _figure() {
-    const figure = document.createElement('figure');
-    figure.className = 'kb-image';
-    const image = document.createElement('img');
-    image.src = this.data.url;
-    image.alt = this.data.caption || '';
-    image.loading = 'lazy';
-    image.setAttribute('data-media-url', this.data.url);
-    figure.appendChild(image);
-    if (this.data.caption) {
-      const caption = document.createElement('figcaption');
-      caption.textContent = this.data.caption;
-      figure.appendChild(caption);
-    }
-    return figure;
-  }
-
-  async _upload(file, wrap) {
-    if (!file) return;
-    const status = wrap.querySelector('.kb-image-tool-status');
-    if (status) status.textContent = 'Загрузка…';
-    try {
-      const response = await fetch('/api/kb/photos', {
-        method: 'POST',
-        headers: { 'X-CSRF-Token': csrfToken, 'Content-Type': file.type || 'application/octet-stream' },
-        body: file,
-        credentials: 'same-origin',
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.detail || 'Не удалось загрузить фото');
-      this.data.url = data.url;
-      const label = wrap.querySelector('.kb-photo-pick');
-      wrap.querySelector('figure.kb-image')?.remove();
-      wrap.insertBefore(this._figure(), label || wrap.firstChild);
-      if (label) label.firstChild.nodeValue = 'Заменить фото';
-      if (status) status.textContent = '';
-      kbScheduleEditorSync();
-    } catch (error) {
-      if (status) status.textContent = error.message;
-    }
-  }
-
-  save() { return { url: this.data.url, caption: this.data.caption }; }
-}
-
-/* Русская локализация интерфейса Editor.js.
-   Ключи словаря — оригинальные английские строки (так их ищет I18n._t),
-   поэтому переводим только значения. `ui` — ядро (подсказки тулбара, тулбокс,
-   поиск, настройки блока), `toolNames` — подписи блоков в тулбоксе,
-   `tools.<ключ>` — надписи плагинов, `blockTunes.<ключ>` — меню блока. */
-function kbEditorMessages() {
-  return {
-    ui: {
-      blockTunes: { toggler: { 'Click to tune': 'Настроить блок', 'or drag to move': 'или перетащите мышью' } },
-      inlineToolbar: { converter: { 'Convert to': 'Преобразовать в' } },
-      toolbar: { toolbox: { Add: 'Добавить блок' } },
-      popover: { Filter: 'Поиск', 'Nothing found': 'Ничего не найдено', 'Convert to': 'Преобразовать в' },
-    },
-    toolNames: {
-      Text: 'Текст',
-      Link: 'Ссылка',
-      Bold: 'Полужирный',
-      Italic: 'Курсив',
-      Heading: 'Заголовок',
-      'Unordered List': 'Маркированный список',
-      'Ordered List': 'Нумерованный список',
-      Checklist: 'Чек-лист',
-      Table: 'Таблица',
-      Quote: 'Цитата',
-      Delimiter: 'Разделитель',
-    },
-    tools: {
-      link: { 'Add a link': 'Вставьте ссылку' },
-      stub: { 'The block can not be displayed correctly.': 'Блок не может быть отображён корректно' },
-      header: { 'Heading 2': 'Заголовок 2', 'Heading 3': 'Заголовок 3', 'Heading 4': 'Заголовок 4' },
-      list: {
-        Unordered: 'Маркированный',
-        Ordered: 'Нумерованный',
-        Checklist: 'Чек-лист',
-        'Start with': 'Начать с',
-        'Counter type': 'Тип нумерации',
-        Numeric: 'Цифры',
-        'Lower Roman': 'Римские строчные',
-        'Upper Roman': 'Римские заглавные',
-        'Lower Alpha': 'Латинские строчные',
-        'Upper Alpha': 'Латинские заглавные',
-      },
-      table: {
-        Heading: 'Заголовок',
-        'Add column to left': 'Вставить столбец слева',
-        'Add column to right': 'Вставить столбец справа',
-        'Add row above': 'Вставить строку выше',
-        'Add row below': 'Вставить строку ниже',
-        'Delete column': 'Удалить столбец',
-        'Delete row': 'Удалить строку',
-        'With headings': 'С заголовками',
-        'Without headings': 'Без заголовков',
-        Collapse: 'Свернуть',
-        Stretch: 'Растянуть',
-      },
-      quote: {
-        'Enter a quote': 'Введите цитату',
-        'Enter a caption': 'Подпись (необязательно)',
-        'Align Left': 'По левому краю',
-        'Align Center': 'По центру',
-      },
-    },
-    blockTunes: {
-      delete: { Delete: 'Удалить', 'Click to delete': 'Нажмите, чтобы удалить' },
-      moveUp: { 'Move up': 'Переместить вверх' },
-      moveDown: { 'Move down': 'Переместить вниз' },
-      'move-up': { 'Move up': 'Переместить вверх' },
-      'move-down': { 'Move down': 'Переместить вниз' },
-    },
-  };
-}
-
-/* Инструменты Editor.js: базовые плагины + кастомная картинка. */
-function kbEditorTools() {
-  return {
-    header: { class: window.Header, inlineToolbar: true, config: { levels: [2, 3, 4], defaultLevel: 2, placeholder: 'Заголовок' } },
-    list: { class: window.EditorjsList, inlineToolbar: true, config: { defaultStyle: 'unordered' } },
-    checklist: { class: window.Checklist, inlineToolbar: true },
-    table: { class: window.Table, inlineToolbar: true },
-    quote: { class: window.Quote, inlineToolbar: true },
-    delimiter: { class: window.Delimiter },
-    image: { class: KbImageTool },
-  };
-}
-
-/* Читает текущее содержимое в блоки Editor.js: новый JSON — как есть, легаси
-   текст/Markdown — одним параграфом, чтобы ничего не потерять. */
-function kbParseContentToBlocks() {
-  const textarea = document.querySelector('#kb-page-form textarea[name="content_json"]');
-  const raw = textarea ? textarea.value.trim() : '';
-  if (!raw) return [];
-  let parsed = null;
-  try { parsed = JSON.parse(raw); } catch (error) { parsed = null; }
-  if (parsed && typeof parsed === 'object' && Array.isArray(parsed.blocks)) {
-    return parsed.blocks.filter((block) => block && typeof block.type === 'string');
-  }
-  return [{ type: 'paragraph', data: { text: escapeHtml(raw).replace(/\n/g, '<br>') } }];
-}
-
-/* Доступны ли ядро Editor.js и нужные плагины (иначе — фолбэк-textarea). */
-function kbEditorAvailable() {
-  return typeof window.EditorJS === 'function'
-    && typeof window.Header === 'function'
-    && typeof window.EditorjsList === 'function'
-    && typeof window.Checklist === 'function'
-    && typeof window.Table === 'function'
-    && typeof window.Quote === 'function'
-    && typeof window.Delimiter === 'function';
-}
-
-function kbEnsureEditor() {
-  if (kbEditorInstance || !kbEditorAvailable()) return;
-  const mount = document.querySelector('#kb-editor');
-  if (!mount) return;
-  try {
-    kbEditorInstance = new window.EditorJS({
-      holder: mount,
-      data: { blocks: kbParseContentToBlocks() },
-      placeholder: 'Начните писать или нажмите «+» слева…',
-      minHeight: 120,
-      i18n: { messages: kbEditorMessages() },
-      tools: kbEditorTools(),
-      onChange: () => { kbScheduleEditorSync(); },
-    });
-    // `@` внутри блоков: подписка на контейнер, потому что блоки создаются и
-    // удаляются динамически, а их события всплывают до redactor.
-    attachPageLinkSuggest(mount.querySelector('.codex-editor__redactor') || mount, 'editable');
-  } catch (error) {
-    kbEditorInstance = null;
-    showToast('Не удалось открыть редактор — используется простой режим');
-  }
+  if (kbRichEditor || !window.NeftRichEditor) return;
+  const dialog = document.querySelector('#kb-page-dialog');
+  const form = document.querySelector('#kb-page-form');
+  if (!dialog || !form) return;
+  kbRichEditor = window.NeftRichEditor.createEditor({
+    dialog,
+    form,
+    textarea: form.elements.content_json,
+    mount: document.querySelector('#kb-editor'),
+    fallback: document.querySelector('#kb-editor-fallback'),
+    toolbar: document.querySelector('#kb-toolbar'),
+    colorText: document.querySelector('#kb-color-text'),
+    colorTextChip: document.querySelector('#kb-color-text-chip'),
+    colorBg: document.querySelector('#kb-color-bg'),
+    colorBgChip: document.querySelector('#kb-color-bg-chip'),
+    placeholder: 'Начните писать или нажмите «+» слева…',
+    draftScope: 'kb',
+    shouldSyncDraft: () => !form.dataset.pageId,
+  }).bind();
 }
 
 function kbDestroyEditor() {
-  kbCancelEditorSync();
-  if (kbEditorInstance) {
-    try { kbEditorInstance.destroy(); } catch (error) { /* Editor.js мог не успеть */ }
-    kbEditorInstance = null;
-  }
-  pageLinkClose();
-  const mount = document.querySelector('#kb-editor');
-  if (mount) mount.innerHTML = '';
+  kbRichEditor?.destroy();
 }
 
-/* Переключает редактор/фолбэк под категорию и доступность библиотеки. */
 function kbSyncEditorForCategory() {
   const form = document.querySelector('#kb-page-form');
   if (!form) return;
-  const category = form.elements.category.value;
-  const usesEditor = !kbIsSystemSection(category);
-  const canUseEditor = kbEditorAvailable();
-  const fallback = document.querySelector('#kb-editor-fallback');
-  const mount = document.querySelector('#kb-editor');
-  if (usesEditor && canUseEditor) {
-    if (fallback) fallback.hidden = true;
-    if (mount) mount.hidden = false;
-    kbEnsureEditor();
-    // Не поднялся (сбой инициализации) — возвращаем текстовый фолбэк.
-    if (!kbEditorInstance) {
-      if (fallback) fallback.hidden = false;
-      if (mount) mount.hidden = true;
-    }
-  } else {
-    kbDestroyEditor();
-    if (fallback) fallback.hidden = false;
-    if (mount) mount.hidden = true;
-  }
+  setupKbEditor();
+  const usesEditor = !kbIsSystemSection(form.elements.category.value);
+  kbRichEditor?.syncMode(usesEditor);
 }
 
-/* Собирает содержимое для сохранения: блоки Editor.js в JSON либо текст из
-   фолбэк-textarea. */
 async function kbCollectContent() {
-  const textarea = document.querySelector('#kb-page-form textarea[name="content_json"]');
-  if (kbEditorInstance) {
-    try {
-      const data = await kbEditorInstance.save();
-      const blocks = (data && data.blocks) || [];
-      if (blocks.length) return JSON.stringify({ time: Date.now(), blocks, version: '2.31.7' });
-      return null;
-    } catch (error) { /* редактор не готов — падаем на textarea */ }
+  if (kbRichEditor) {
+    const value = await kbRichEditor.collect();
+    return value || null;
   }
+  const textarea = document.querySelector('#kb-page-form textarea[name="content_json"]');
   return textarea ? (textarea.value.trim() || null) : null;
 }
 
-/* --- Ссылки на статьи через `@` -------------------------------------------
-   Один компонент на все поля: редактор статьи (textarea и блоки Editor.js),
-   текст анонса и (в chat.js) панель ввода чата. Печатаете `@` — ищем страницу
-   по заголовку и вставляем маркер `@[Заголовок](kb:12)`, который `kbLinkify`
-   превращает в ссылку. Поиск — `/api/kb/link-targets`; без сети берём
-   оглавление из кэша, который пишет `loadKnowledgeBase`. */
-
 const KB_LINK_LIMIT = 6;
-const kbLinkCache = new Map();
 
 async function kbSearchPages(query) {
-  const key = String(query == null ? '' : query).trim().toLowerCase();
-  if (kbLinkCache.has(key)) return kbLinkCache.get(key);
-  let items;
-  try {
-    const data = await api(`/api/kb/link-targets?q=${encodeURIComponent(key)}&limit=${KB_LINK_LIMIT}`);
-    items = (data.items || []).map((item) => ({
-      id: Number(item.id),
-      title: String(item.title || ''),
-      category: item.category,
-      category_label: item.category_label || kbCategoryLabel(item.category),
-    }));
-  } catch (error) {
-    items = kbLocalLinkTargets(key);
-  }
-  if (kbLinkCache.size > 40) kbLinkCache.clear();
-  kbLinkCache.set(key, items);
-  return items;
+  const data = await window.NeftRichEditor.searchLinkTargets(query, { types: 'kb', limit: KB_LINK_LIMIT });
+  return data.kb || [];
 }
 
-/* Офлайн-фолбэк: та же копия оглавления, что показывает сам раздел. */
-function kbLocalLinkTargets(key) {
+/* Офлайн-фолбэк для БЗ и анонсов: берём копии разделов из памяти/кэша. */
+function kbLocalLinkTargets(key, limit = KB_LINK_LIMIT) {
   let items = kbState.items;
   try {
     const cached = readCache(CACHE_KEY_KB_LIST);
@@ -6673,7 +6170,7 @@ function kbLocalLinkTargets(key) {
   }
   return (items || [])
     .filter((item) => !key || String(item.title || '').toLowerCase().includes(key))
-    .slice(0, KB_LINK_LIMIT)
+    .slice(0, limit)
     .map((item) => ({
       id: Number(item.id),
       title: String(item.title || ''),
@@ -6682,219 +6179,35 @@ function kbLocalLinkTargets(key) {
     }));
 }
 
-const pageLinkPicker = { owner: null, mode: 'textarea', items: [], index: 0, context: null, anchor: null, seq: 0, timer: null };
-let pageLinkPopup = null;
-
-/* Подсказка живёт в том же контейнере, что и поле: диалог — top layer, а стекло
-   задаёт ему containing block, поэтому координаты считаем от хозяина. */
-function pageLinkPopupNode(owner) {
-  const host = owner && owner.closest ? (owner.closest('dialog') || document.body) : document.body;
-  if (!pageLinkPopup) {
-    pageLinkPopup = document.createElement('div');
-    pageLinkPopup.className = 'page-link-popup';
-    pageLinkPopup.setAttribute('role', 'listbox');
-    pageLinkPopup.setAttribute('aria-label', 'Ссылка на статью базы знаний');
-    pageLinkPopup.hidden = true;
-    pageLinkPopup.addEventListener('pointerdown', (event) => {
-      const button = event.target.closest('[data-page-link-index]');
-      if (!button) return;
-      event.preventDefault();          // не уводим фокус с поля ввода
-      pageLinkApply(Number(button.dataset.pageLinkIndex));
-    });
+function announcementLocalLinkTargets(key, limit = KB_LINK_LIMIT) {
+  let items = announcementsState.items;
+  try {
+    const cached = readCache(CACHE_KEY_ANNOUNCEMENTS);
+    if (cached && Array.isArray(cached.items)) items = cached.items;
+  } catch (error) {
+    dropCorruptCache(CACHE_KEY_ANNOUNCEMENTS, error);
   }
-  if (pageLinkPopup.parentElement !== host) host.appendChild(pageLinkPopup);
-  pageLinkPopup.classList.toggle('is-fixed', host === document.body);
-  return pageLinkPopup;
-}
-
-function positionPageLinkPopup(node, anchor) {
-  const host = node.parentElement || document.body;
-  const fixed = node.classList.contains('is-fixed');
-  const box = fixed
-    ? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
-    : host.getBoundingClientRect();
-  const width = Math.max(200, Math.min(360, anchor.right - anchor.left));
-  const spaceAbove = anchor.top - box.top - 8;
-  const spaceBelow = box.bottom - anchor.bottom - 8;
-  // Над полем места мало — раскрываемся вниз (в диалоге поле бывает у шапки).
-  const below = spaceAbove < 180 && spaceBelow > spaceAbove;
-  const offsetTop = fixed ? 0 : host.scrollTop;
-  const offsetLeft = fixed ? 0 : host.scrollLeft;
-  node.style.width = `${width}px`;
-  node.style.maxHeight = `${Math.max(120, Math.min(280, below ? spaceBelow : spaceAbove))}px`;
-  node.style.left = `${Math.min(Math.max(box.left + 8, anchor.left), Math.max(box.left + 8, box.right - width - 8)) - box.left + offsetLeft}px`;
-  node.style.top = `${(below ? anchor.bottom + 6 : anchor.top - 6) - box.top + offsetTop}px`;
-  node.style.transform = below ? 'none' : 'translateY(-100%)';
-}
-
-function pageLinkRender() {
-  const node = pageLinkPopupNode(pageLinkPicker.owner);
-  const items = pageLinkPicker.items;
-  if (!items.length) { pageLinkClose(); return; }
-  const active = pageLinkPicker.index;
-  node.innerHTML = '<p class="page-link-group">База знаний</p>' + items.map((item, index) => `
-    <button class="page-link-item${index === active ? ' is-active' : ''}" type="button" role="option" aria-selected="${index === active}" data-page-link-index="${index}">
-      <svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>
-      <span class="page-link-name">${escapeHtml(item.title)}</span>
-      <span class="page-link-section">${escapeHtml(item.category_label || '')}</span>
-    </button>`).join('');
-  node.hidden = false;
-  positionPageLinkPopup(node, pageLinkPicker.anchor);
-  // Подсветку держим в поле зрения вручную: `scrollIntoView` проскроллил бы
-  // ещё и диалог-родитель, а это выглядит как «прыжок» формы.
-  const focused = node.querySelector('.page-link-item.is-active');
-  if (focused) node.scrollTop = Math.max(0, focused.offsetTop - node.clientHeight / 2);
-}
-
-/* Токен `@…` перед каретой. Пробелы внутри разрешены: заголовки у статей
-   многословные, поэтому поиск идёт по набранной фразе целиком. */
-const KB_LINK_TOKEN_RE = /(?:^|\s)@([^@\n\]()]{0,40})$/;
-
-function textareaLinkContext(node) {
-  const value = node.value || '';
-  const caret = node.selectionStart == null ? value.length : node.selectionStart;
-  const match = KB_LINK_TOKEN_RE.exec(value.slice(0, caret));
-  if (!match) return null;
-  return { query: match[1].trim(), start: caret - match[1].length - 1, caret };
-}
-
-function editableRange(node) {
-  const selection = window.getSelection();
-  if (!selection || !selection.rangeCount) return null;
-  const range = selection.getRangeAt(0);
-  return node.contains(range.startContainer) ? range : null;
-}
-
-function editableLinkContext(node) {
-  const range = editableRange(node);
-  if (!range || !range.collapsed || range.startContainer.nodeType !== 3) return null;
-  const before = range.startContainer.nodeValue.slice(0, range.startOffset);
-  const match = KB_LINK_TOKEN_RE.exec(before);
-  if (!match) return null;
-  return {
-    query: match[1].trim(),
-    startNode: range.startContainer,
-    startOffset: range.startOffset - match[1].length - 1,
-    endNode: range.startContainer,
-    endOffset: range.startOffset,
-    range,
-  };
-}
-
-function fieldAnchor(node) {
-  const rect = node && node.getBoundingClientRect ? node.getBoundingClientRect() : null;
-  if (!rect) return { left: 8, right: 208, top: window.innerHeight / 2, bottom: window.innerHeight / 2 };
-  return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
-}
-
-/* Каретка внутри contenteditable: у свёрнутого range в части браузеров нет
-   клиентских прямоугольников, поэтому падаем на блок, в котором стоит каретка. */
-function caretAnchor(node) {
-  const range = editableRange(node);
-  const rect = range && range.getClientRects()[0];
-  if (rect) return { left: rect.left, right: rect.left + 1, top: rect.top, bottom: rect.bottom };
-  const holder = range && range.startContainer.parentElement
-    ? (range.startContainer.parentElement.closest('.ce-block') || range.startContainer.parentElement)
-    : node;
-  return fieldAnchor(holder);
-}
-
-function pageLinkUpdate(node, mode) {
-  const context = mode === 'editable' ? editableLinkContext(node) : textareaLinkContext(node);
-  if (!context) {
-    if (pageLinkPicker.owner === node) pageLinkClose();
-    return;
-  }
-  pageLinkPicker.owner = node;
-  pageLinkPicker.mode = mode;
-  pageLinkPicker.context = context;
-  pageLinkPicker.anchor = mode === 'editable' ? caretAnchor(node) : fieldAnchor(node);
-  const seq = ++pageLinkPicker.seq;
-  clearTimeout(pageLinkPicker.timer);
-  pageLinkPicker.timer = setTimeout(async () => {
-    const items = await kbSearchPages(context.query);
-    // Пока искали, могли набрать ещё символ или выбрать другое поле — тогда молчим.
-    if (seq !== pageLinkPicker.seq || pageLinkPicker.owner !== node) return;
-    pageLinkPicker.items = items;
-    pageLinkPicker.index = 0;
-    pageLinkRender();
-  }, 150);
+  return (items || [])
+    .filter((item) => !key
+      || String(item.title || '').toLowerCase().includes(key)
+      || String(item.category_label || '').toLowerCase().includes(key)
+      || (window.NeftRichEditor?.plainSummary(item.body || '') || '').toLowerCase().includes(key))
+    .slice(0, limit)
+    .map((item) => ({
+      id: Number(item.id),
+      title: String(item.title || ''),
+      category: item.category,
+      category_label: item.category_label || announcementCategoryLabel(item.category),
+      color: item.color || '#7b8794',
+    }));
 }
 
 function pageLinkClose() {
-  pageLinkPicker.owner = null;
-  pageLinkPicker.items = [];
-  pageLinkPicker.index = 0;
-  pageLinkPicker.context = null;
-  pageLinkPicker.seq += 1;            // ответы «в полёте» больше не применяем
-  clearTimeout(pageLinkPicker.timer);
-  if (pageLinkPopup) { pageLinkPopup.hidden = true; pageLinkPopup.innerHTML = ''; }
+  window.NeftRichEditor?.closeMentions();
 }
 
-function pageLinkApply(index) {
-  const item = pageLinkPicker.items[index];
-  const node = pageLinkPicker.owner;
-  const context = pageLinkPicker.context;
-  if (!item || !node || !context) { pageLinkClose(); return; }
-  const marker = `@[${kbPageLinkTitle(item.title)}](kb:${Number(item.id)}) `;
-  if (pageLinkPicker.mode === 'editable') {
-    try {
-      context.range.setStart(context.startNode, context.startOffset);
-      context.range.setEnd(context.endNode, context.endOffset);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(context.range);
-      // Вставка «как с клавиатуры»: Editor.js получает input и сохраняет текст.
-      document.execCommand('insertText', false, marker);
-    } catch (error) { /* браузер без execCommand — поле остаётся как было */ }
-    // Фокус не трогаем: он уже в блоке, а `focus()` на контейнере сбросил бы каретку.
-  } else {
-    const value = node.value || '';
-    node.value = value.slice(0, context.start) + marker + value.slice(context.caret);
-    const caret = context.start + marker.length;
-    try { node.setSelectionRange(caret, caret); } catch (error) { /* не поддерживается */ }
-    node.focus();
-    node.dispatchEvent(new Event('input', { bubbles: true }));
-  }
-  pageLinkClose();
-}
-
-/* Слушатель один на документ: подсказка реагирует только на своё поле, а
-   capture нужен, чтобы Enter/Escape не улетели в диалог или Editor.js первыми. */
-document.addEventListener('keydown', (event) => {
-  const owner = pageLinkPicker.owner;
-  if (!owner || !pageLinkPicker.items.length) return;
-  if (event.target !== owner && !(owner.contains && owner.contains(event.target))) return;
-  const count = pageLinkPicker.items.length;
-  if (event.key === 'ArrowDown') {
-    event.preventDefault();
-    pageLinkPicker.index = (pageLinkPicker.index + 1) % count;
-    pageLinkRender();
-  } else if (event.key === 'ArrowUp') {
-    event.preventDefault();
-    pageLinkPicker.index = (pageLinkPicker.index - 1 + count) % count;
-    pageLinkRender();
-  } else if (event.key === 'Enter' || event.key === 'Tab') {
-    event.preventDefault();
-    pageLinkApply(pageLinkPicker.index);
-  } else if (event.key === 'Escape') {
-    event.preventDefault();
-    pageLinkClose();
-  }
-}, true);
-
-/* Подключает подсказку: `textarea` — обычный ввод, `editable` — контейнер
-   Editor.js (каретка живёт внутри contenteditable, а события всплывают). */
 function attachPageLinkSuggest(node, mode = 'textarea') {
-  if (!node || node.dataset.pageLinks === '1') return;
-  node.dataset.pageLinks = '1';
-  node.addEventListener('input', () => pageLinkUpdate(node, mode));
-  node.addEventListener('focusout', (event) => {
-    if (pageLinkPicker.owner !== node) return;
-    const next = event.relatedTarget;
-    if (next && node.contains(next)) return;
-    pageLinkClose();
-  });
+  window.NeftRichEditor?.attachMentionSuggest(node, mode);
 }
 
 /* --- Теги страницы: чипсы в диалоге --------------------------------------- */
@@ -7187,68 +6500,15 @@ function setupKnowledgeBase() {
 function announcementDraftHasContent(draft) {
   const f = draft && draft.fields;
   if (!f || typeof f !== 'object') return false;
+  const bodyHas = window.NeftRichEditor
+    ? window.NeftRichEditor.contentHasContent(f.body)
+    : Boolean(String(f.body || '').trim());
   return Boolean(
     String(f.title || '').trim()
-    || String(f.body || '').trim()
+    || bodyHas
     || String(f.start_at || '').trim()
     || f.pinned,
   );
-}
-
-function kbTextHasContent(value) {
-  return String(value || '')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .trim() !== '';
-}
-
-function kbListItemsHaveContent(items) {
-  if (!Array.isArray(items)) return false;
-  return items.some((item) => {
-    if (typeof item === 'string') return kbTextHasContent(item);
-    if (!item || typeof item !== 'object') return false;
-    return kbTextHasContent(item.content || item.text) || kbListItemsHaveContent(item.items);
-  });
-}
-
-function kbBlocksHaveContent(blocks) {
-  if (!Array.isArray(blocks) || !blocks.length) return false;
-  return blocks.some((block) => {
-    if (!block || typeof block !== 'object') return false;
-    const data = block.data || {};
-    if (block.type === 'paragraph' || block.type === 'header') {
-      return kbTextHasContent(data.text);
-    }
-    if (block.type === 'quote') {
-      return kbTextHasContent(data.text) || kbTextHasContent(data.caption);
-    }
-    if (block.type === 'image') {
-      return Boolean(String(data.url || '').trim());
-    }
-    if (block.type === 'list' || block.type === 'checklist') {
-      return kbListItemsHaveContent(data.items);
-    }
-    if (block.type === 'table') {
-      return Array.isArray(data.content) && data.content.some(
-        (row) => Array.isArray(row) && row.some((cell) => kbTextHasContent(cell)),
-      );
-    }
-    return true;
-  });
-}
-
-function kbContentJsonHasContent(raw) {
-  const text = String(raw || '').trim();
-  if (!text) return false;
-  try {
-    const parsed = JSON.parse(text);
-    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.blocks)) {
-      return kbBlocksHaveContent(parsed.blocks);
-    }
-  } catch (error) {
-    /* Обычный текст или Markdown — не JSON. */
-  }
-  return true;
 }
 
 function kbDraftHasContent(draft) {
@@ -7261,7 +6521,10 @@ function kbDraftHasContent(draft) {
     'part_interval', 'part_purchase_url',
   ];
   if (textFields.some((name) => String(f[name] || '').trim() !== '')) return true;
-  if (kbContentJsonHasContent(f.content_json)) return true;
+  const hasContent = window.NeftRichEditor
+    ? window.NeftRichEditor.contentHasContent(f.content_json)
+    : Boolean(String(f.content_json || '').trim());
+  if (hasContent) return true;
   try {
     const tags = JSON.parse(f.tags || '[]');
     if (Array.isArray(tags) && tags.length > 0) return true;
@@ -8927,9 +8190,9 @@ function taskNoteMarkup(text, limit = 160) {
   let cut = value.slice(0, limit);
   if (cut.length < value.length) {
     const start = cut.lastIndexOf('@[');
-    if (start !== -1 && !cut.slice(start).match(/^@\[[^\]\n]{1,200}\]\(kb:\d{1,12}\)/)) cut = cut.slice(0, start);
+    if (start !== -1 && !cut.slice(start).match(/^@\[[^\]\n]{1,200}\]\((?:kb|ann):\d{1,12}\)/)) cut = cut.slice(0, start);
   }
-  return announcementBodyMarkup(cut);
+  return window.NeftRichEditor.inlinePlainMarkup(cut);
 }
 
 /* Карточка: бейджи (категория + приоритет), название, мета-подвал и быстрые
@@ -9410,7 +8673,7 @@ function openTaskViewDialog(taskId) {
       ${task.priority !== 'normal' ? `<span class="task-badge is-priority-${escapeHtml(task.priority)}">${escapeHtml(TASK_PRIORITY_LABELS[task.priority] || '')}</span>` : ''}
     </div>
     <h3 class="task-view-title">${escapeHtml(task.title)}</h3>
-    ${task.description ? `<p class="task-view-text">${announcementBodyMarkup(task.description)}</p>` : ''}
+    ${task.description ? `<p class="task-view-text">${window.NeftRichEditor.inlinePlainMarkup(task.description)}</p>` : ''}
     ${(task.meta || []).length || due ? `<div class="task-view-meta">${due ? `<span class="task-meta-item${due.overdue ? ' is-overdue' : ''}"><svg class="icon" aria-hidden="true"><use href="#i-timer"></use></svg>${escapeHtml(due.label)}</span>` : ''}${task.meta.map((line) => `<span class="task-meta-item"><span class="task-meta-dot" aria-hidden="true"></span>${escapeHtml(line)}</span>`).join('')}</div>` : ''}
     <dl class="task-view-facts">
       <div><dt>Автор</dt><dd>${escapeHtml(task.author_name || '—')}</dd></div>
@@ -11524,6 +10787,18 @@ function setupServiceWorker() {
   });
 }
 
+window.NeftRichEditor?.configure({
+  api,
+  escapeHtml,
+  avatarMarkup,
+  showToast,
+  getCsrfToken: () => csrfToken,
+  localKbTargets: kbLocalLinkTargets,
+  localAnnouncementTargets: announcementLocalLinkTargets,
+  openKbPage: openKbPageFromLink,
+  openAnnouncementCard,
+});
+
 /* Мини-API для отдельных модулей (chat.js, touch.js): общие помощники в одном
    месте, чтобы не дублировать их в отдельных файлах. */
 window.Neft = {
@@ -11537,11 +10812,13 @@ window.Neft = {
   // Права текущего пользователя: `can('право')` — тот же контракт, что в app.js
   // (chat.js проверяет им модерацию чата).
   can,
-  // Ссылки на статьи базы знаний: рендер маркеров и подсказка `@` (chat.js).
+  // Ссылки на статьи базы знаний и анонсы: рендер маркеров и подсказка `@` (chat.js).
   kbLinkify,
   kbPageLinkTitle,
   kbSearchPages,
+  searchLinkTargets: (query, options) => window.NeftRichEditor.searchLinkTargets(query, options),
   openKbPage: openKbPageFromLink,
+  openAnnouncement: openAnnouncementCard,
   get user() {
     return {
       id: Number(document.body.dataset.userId || 0),

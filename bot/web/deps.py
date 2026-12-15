@@ -112,6 +112,24 @@ def require_permission_csrf(permission: str) -> Callable[..., dict[str, Any]]:
     return dependency
 
 
+def require_any_permission_csrf(*permissions: str) -> Callable[..., dict[str, Any]]:
+    """Требует хотя бы одно из перечисленных прав плюс проверку CSRF."""
+    if not permissions:
+        raise ValueError("Нужно хотя бы одно право")
+    for permission in permissions:
+        access_roles.min_level(permission)
+
+    def dependency(request: Request, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+        if not any(access_roles.allows(user, permission) for permission in permissions):
+            raise HTTPException(status_code=403, detail="Недостаточно прав")
+        _, csrf_token = session_user(request)
+        check_csrf(request, csrf_token)
+        return user
+
+    dependency.__name__ = f"require_any_{'_'.join(permissions)}_csrf"
+    return dependency
+
+
 
 
 

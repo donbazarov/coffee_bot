@@ -39,7 +39,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
 from bot.database.models import engine
-from bot.web import access_roles, notifications, push
+from bot.web import access_roles, notifications, page_links, push
 from bot.web.auth import COOKIE_NAME, read_session
 from bot.web.calendar_service import get_user_preferences
 from bot.web.deps import require_csrf, require_permission, require_permission_csrf, require_user
@@ -797,7 +797,7 @@ def _notify_chat_push(author: dict[str, Any], message: dict[str, Any]) -> None:
     try:
         author_id = int(author["id"])
         author_name = author.get("display_name") or author.get("name") or "Сотрудник"
-        preview = (message.get("text") or "").strip()
+        preview = page_links.plain_text(message.get("text") or "").strip()
         if message.get("poll_id"):
             preview = f"Опрос: {preview}" if preview else "Опрос"
         elif not preview:

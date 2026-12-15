@@ -54,7 +54,7 @@
 | `work_points.py` | точки присутствия (`work_points`) и настройки бренда (`app.project_name`/`app.default_accent` в `web_app_settings`); резолвер кодов/alias, миграция legacy, каскад смены кода точки (`_POINT_COLUMNS`: график, оценки, описания, ТО), роуты `/api/points`, `/api/settings/main` |
 | `chat.py` | общий чат и личные сообщения; текст шифруется Fernet (ключ в `data/chat/encryption_key` или `ENCRYPTION_KEY`) |
 | `knowledge_base.py` | Notion-lite: страницы БЗ + справочники зерна/напитков |
-| `page_links.py` | внутренние ссылки на страницы БЗ в тексте любого модуля |
+| `page_links.py` | внутренние ссылки `@[...](kb:|ann:)`, поиск сотрудников и единый индекс `/api/link-targets` для БЗ, анонсов, задач и чата |
 | `drink_descriptions.py` | описания смен, рецепты, викторины «где чей латте-арт / мем» |
 | `stories_service.py` | «Истории гостей»: хранилище и доменная логика |
 | `push.py` | Web Push |
@@ -68,6 +68,7 @@
 | --- | --- |
 | `templates/index.html` | единственный SPA-шаблон: все экраны (`section.view`), диалоги, спрайт иконок `#i-*` |
 | `static/drafts.js` | движок черновиков форм в `localStorage` (`window.NeftDrafts`): анонсы, база знаний, описания напитков |
+| `static/rich-editor.js` | общий rich-редактор (`window.NeftRichEditor`: Editor.js + Markdown-тулбар), рендер блоков и единые `@`-упоминания (люди, БЗ, анонсы) |
 | `static/app.js` | вся логика SPA (~8.5k строк): роутинг экранов, `api()`, фичи |
 | `static/app.css` | стили, включая тему Liquid Glass |
 | `static/chat.js` | логика чата |

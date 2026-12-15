@@ -26,7 +26,7 @@ from typing import Any, Iterable
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from bot.web import modules
+from bot.web import modules, page_links
 from bot.web.calendar_service import _ensure_columns
 
 logger = logging.getLogger("bot.web.announcements")
@@ -55,7 +55,7 @@ TRANSLIT = {
 }
 
 MAX_TITLE = 120
-MAX_BODY = 2000
+MAX_BODY = 20000
 MAX_LABEL = 60
 MAX_LIST = 100
 
@@ -275,11 +275,42 @@ def delete_category(engine: Engine, code: str) -> None:
         )
 
 
+def _is_editor_blocks_json(raw: str) -> bool:
+    trimmed = raw.strip()
+    if not trimmed.startswith("{"):
+        return False
+    try:
+        parsed = json.loads(trimmed)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(parsed, dict) and isinstance(parsed.get("blocks"), list)
+
+
+def _prepare_body(engine: Engine, body: Any, limit: int) -> str:
+    """Готовит текст анонса: чинит ссылки БЗ/анонсов и проверяет лимит."""
+    if body is None:
+        return ""
+    if isinstance(body, dict):
+        raw = json.dumps(body, ensure_ascii=False)
+    else:
+        raw = str(body).strip()
+    if not raw:
+        return ""
+    if _is_editor_blocks_json(raw):
+        repaired = page_links.repair_links(engine, raw)
+        if len(repaired) > limit:
+            raise ValueError("Текст слишком длинный")
+        return repaired
+    value = page_links.truncate_safe(raw, limit)
+    value = page_links.repair_links(engine, value)
+    return page_links.truncate_safe(value, limit)
+
+
 def create(
     engine: Engine,
     category: str,
     title: str,
-    body: str = "",
+    body: Any = "",
     actor_id: int | None = None,
     actor_name: str = "",
     payload: dict[str, Any] | None = None,
@@ -289,6 +320,8 @@ def create(
     categories = category_map(engine)
     if category not in categories:
         raise ValueError(f"Неизвестная категория анонса: {category}")
+    max_body = int(modules.setting("announcements", "MAX_BODY", MAX_BODY) or MAX_BODY)
+    prepared_body = _prepare_body(engine, body, max_body)
     with engine.begin() as connection:
         result = connection.execute(text("""
             INSERT INTO web_announcements
@@ -297,7 +330,7 @@ def create(
         """), {
             "category": category,
             "title": title.strip()[:modules.setting("announcements", "MAX_TITLE", MAX_TITLE)] or categories[category]["label"],
-            "body": (body or "").strip()[:modules.setting("announcements", "MAX_BODY", MAX_BODY)],
+            "body": prepared_body,
             "actor_id": actor_id,
             "actor_name": (actor_name or "").strip() or None,
             "payload": json.dumps(payload, ensure_ascii=False) if payload else None,
@@ -311,13 +344,15 @@ def update(
     engine: Engine,
     announcement_id: int,
     title: str | None = None,
-    body: str | None = None,
+    body: Any = None,
     category: str | None = None,
     start_at: Any = None,
     pinned: bool | None = None,
 ) -> bool:
     """Правка анонса. Системный анонс нельзя перевести в другую категорию."""
     categories = category_map(engine)
+    max_body = int(modules.setting("announcements", "MAX_BODY", MAX_BODY) or MAX_BODY)
+    prepared_body = _prepare_body(engine, body, max_body) if body is not None else None
     with engine.begin() as connection:
         current = connection.execute(text("""
             SELECT category, title, body, start_at, pinned FROM web_announcements WHERE id = :id
@@ -335,7 +370,7 @@ def update(
         """), {
             "id": announcement_id,
             "title": (str(title).strip()[:modules.setting("announcements", "MAX_TITLE", MAX_TITLE)] if str(title or "").strip() else current["title"]),
-            "body": (str(body).strip()[:modules.setting("announcements", "MAX_BODY", MAX_BODY)] if body is not None else (current["body"] or "")),
+            "body": prepared_body if prepared_body is not None else (current["body"] or ""),
             "category": target,
             "start_at": normalize_start_at(start_at) if start_at is not None else current["start_at"],
             "pinned": (1 if pinned else 0) if pinned is not None else int(current["pinned"] or 0),
@@ -387,6 +422,26 @@ def publish_schedule_events(engine: Engine, result: dict[str, Any], actor: str,
         return None
 
 
+def _announcement_row(row: Any, categories: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    meta = categories.get(row["category"]) or {}
+    return {
+        "id": row["id"],
+        "category": row["category"],
+        "category_label": meta.get("label", row["category"]),
+        "color": meta.get("color", FALLBACK_COLOR),
+        "important": bool(meta.get("important")),
+        "system": bool(meta.get("system")),
+        "title": row["title"],
+        "body": row["body"] or "",
+        "actor": row["actor_name"] or "",
+        "created_at": _iso(row["created_at"]),
+        "start_at": _local_iso(row["start_at"]),
+        "pinned": bool(row["pinned"]),
+        "is_read": bool(row["is_read"]),
+        "payload": _payload(row["payload"]),
+    }
+
+
 def list_for_user(
     engine: Engine,
     user_id: int,
@@ -422,25 +477,62 @@ def list_for_user(
             LIMIT :limit
         """), params).mappings().all()
 
-    return [
-        {
-            "id": row["id"],
+    return [_announcement_row(row, categories) for row in rows]
+
+
+def get_for_user(engine: Engine, user_id: int, announcement_id: int) -> dict[str, Any] | None:
+    """Один анонс в формате ленты (для прямых переходов по `@`-ссылкам)."""
+    categories = category_map(engine)
+    with engine.connect() as connection:
+        row = connection.execute(text("""
+            SELECT a.id, a.category, a.title, a.body, a.actor_name, a.payload, a.created_at,
+                   a.start_at, a.pinned,
+                   CASE WHEN r.user_id IS NULL THEN 0 ELSE 1 END AS is_read
+            FROM web_announcements AS a
+            LEFT JOIN web_announcement_reads AS r
+                   ON r.announcement_id = a.id AND r.user_id = :user_id
+            WHERE a.id = :id
+        """), {"user_id": user_id, "id": int(announcement_id)}).mappings().first()
+    if row is None:
+        return None
+    return _announcement_row(row, categories)
+
+
+def search_link_targets(engine: Engine, query: str | None = None, limit: int = 8) -> list[dict[str, Any]]:
+    """Индекс поиска анонсов для автодополнения по `@`."""
+    limit = max(1, min(int(limit or 8), 20))
+    needle = (query or "").strip().lower()
+    categories = category_map(engine)
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT id, category, title, body, created_at, pinned
+            FROM web_announcements
+            ORDER BY pinned DESC, created_at DESC, id DESC
+        """)).mappings().all()
+
+    matched: list[tuple[int, dict[str, Any]]] = []
+    for row in rows:
+        meta = categories.get(row["category"]) or {}
+        cat_label = str(meta.get("label", row["category"]) or "")
+        color = _clean_color(meta.get("color", FALLBACK_COLOR))
+        title = str(row["title"] or "")
+        rank = 0
+        if needle:
+            title_lower = title.lower()
+            cat_lower = cat_label.lower()
+            body_lower = page_links.plain_text(row["body"] or "").lower()
+            if needle not in title_lower and needle not in cat_lower and needle not in body_lower:
+                continue
+            rank = 0 if title_lower.startswith(needle) else (1 if needle in title_lower else 2)
+        matched.append((rank, {
+            "id": int(row["id"]),
+            "title": title,
             "category": row["category"],
-            "category_label": (categories.get(row["category"]) or {}).get("label", row["category"]),
-            "color": (categories.get(row["category"]) or {}).get("color", FALLBACK_COLOR),
-            "important": bool((categories.get(row["category"]) or {}).get("important")),
-            "system": bool((categories.get(row["category"]) or {}).get("system")),
-            "title": row["title"],
-            "body": row["body"] or "",
-            "actor": row["actor_name"] or "",
-            "created_at": _iso(row["created_at"]),
-            "start_at": _local_iso(row["start_at"]),
-            "pinned": bool(row["pinned"]),
-            "is_read": bool(row["is_read"]),
-            "payload": _payload(row["payload"]),
-        }
-        for row in rows
-    ]
+            "category_label": cat_label,
+            "color": color,
+        }))
+    matched.sort(key=lambda entry: entry[0])
+    return [entry[1] for entry in matched[:limit]]
 
 
 def unread_counts(engine: Engine, user_id: int) -> dict[str, Any]:

@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from bot.config import BotConfig
 from bot.database.models import engine, init_db
-from bot.web import access_code, access_roles, analytics, announcements, avatars, calendar_feed, chat, drink_descriptions, gamification, iiko_sync, knowledge_base, maintenance, modules, notification_registry, notifications, push, schedule_snapshot, stories_service, tasks, telegram_login, telegram_publish, workload_service, work_points
+from bot.web import access_code, access_roles, analytics, announcements, avatars, calendar_feed, chat, drink_descriptions, gamification, iiko_sync, knowledge_base, maintenance, modules, notification_registry, notifications, page_links, push, schedule_snapshot, stories_service, tasks, telegram_login, telegram_publish, workload_service, work_points
 from bot.web.auth import COOKIE_NAME, SESSION_MAX_AGE, SESSION_RENEW_AFTER, create_session, read_session, register_or_find_telegram_user, verify_telegram_login
 from bot.web.deps import check_csrf as _check_csrf, require_csrf, require_permission, require_permission_csrf, require_user, session_user as _session_user
 from bot.web.calendar_service import (
@@ -113,6 +113,8 @@ app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 app.include_router(chat.chat_router)
 # База знаний (bot/web/knowledge_base.py): страницы и справочники зерна/напитков.
 app.include_router(knowledge_base.kb_router)
+# Единый индекс ссылок `@` (БЗ, анонсы, сотрудники).
+app.include_router(page_links.router)
 # Описание напитков (bot/web/drink_descriptions.py): лента смен, рецепты и викторины.
 app.include_router(drink_descriptions.router)
 # Тех. обслуживание (bot/web/maintenance.py): оборудование, остатки и журнал замен.
@@ -137,7 +139,7 @@ def _static_version() -> str:
     """
     digest = hashlib.sha1()
     for name in (
-        "fonts.css", "theme-boot.js", "app.css", "drafts.js", "app.js", "pwa-install.js",
+        "fonts.css", "theme-boot.js", "app.css", "drafts.js", "rich-editor.js", "app.js", "pwa-install.js",
         "chat.js", "touch.js", "sw.js", "login-wait.js", "iiko.js", "analytics.js",
         "stories/app.js", "stories/styles.css",
         # 3D-модель медали и вендорный бандл model-viewer: имена файлов не
@@ -1263,6 +1265,14 @@ def list_announcements(category: str | None = None, limit: int = 30, user: dict[
     }
 
 
+def _announcement_body_text(raw: Any) -> str:
+    if raw is None:
+        return ""
+    if isinstance(raw, dict):
+        return json.dumps(raw, ensure_ascii=False)
+    return str(raw).strip()
+
+
 @app.post("/api/announcements")
 async def create_announcement(request: Request, user: dict[str, Any] = Depends(require_permission_csrf("announcements"))):
     payload = await _read_json_object(request)
@@ -1271,20 +1281,22 @@ async def create_announcement(request: Request, user: dict[str, Any] = Depends(r
     category = str(payload.get("category") or "")
     if category not in announcements.category_keys(engine):
         raise HTTPException(status_code=422, detail="Неизвестная категория")
+    max_title = int(modules.setting("announcements", "MAX_TITLE", announcements.MAX_TITLE) or announcements.MAX_TITLE)
+    max_body = int(modules.setting("announcements", "MAX_BODY", announcements.MAX_BODY) or announcements.MAX_BODY)
     title = str(payload.get("title") or "").strip()
-    if not title or len(title) > announcements.MAX_TITLE:
-        raise HTTPException(status_code=422, detail="Заголовок должен быть от 1 до 120 символов")
-    body = str(payload.get("body") or "").strip()
-    if len(body) > announcements.MAX_BODY:
+    if not title or len(title) > max_title:
+        raise HTTPException(status_code=422, detail=f"Заголовок должен быть от 1 до {max_title} символов")
+    body = _announcement_body_text(payload.get("body"))
+    if len(body) > max_body:
         raise HTTPException(status_code=422, detail="Текст слишком длинный")
     try:
         start_at = announcements.normalize_start_at(payload.get("start_at"))
+        announcement_id = announcements.create(
+            engine, category, title, body, user["id"], user["name"], None, start_at,
+            bool(payload.get("pinned")),
+        )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-    announcement_id = announcements.create(
-        engine, category, title, body, user["id"], user["name"], None, start_at,
-        bool(payload.get("pinned")),
-    )
     notify_announcement_push(
         {"id": announcement_id, "category": category, "title": title, "body": body}, user["id"]
     )
@@ -1374,6 +1386,14 @@ async def update_announcement_settings(request: Request, user: dict[str, Any] = 
     return {"ok": True, "enabled": enabled, "unread": announcements.unread_counts(engine, user["id"])}
 
 
+@app.get("/api/announcements/{announcement_id}")
+def get_announcement(announcement_id: int, user: dict[str, Any] = Depends(require_user)):
+    item = announcements.get_for_user(engine, user["id"], announcement_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Анонс не найден")
+    return {"item": item}
+
+
 @app.patch("/api/announcements/{announcement_id}")
 async def update_announcement(announcement_id: int, request: Request,
                              user: dict[str, Any] = Depends(require_permission_csrf("announcements"))):
@@ -1381,16 +1401,21 @@ async def update_announcement(announcement_id: int, request: Request,
     payload = await _read_json_object(request)
     if set(payload) - {"title", "body", "category", "start_at", "pinned"}:
         raise HTTPException(status_code=422, detail="Неизвестные поля анонса")
+    max_title = int(modules.setting("announcements", "MAX_TITLE", announcements.MAX_TITLE) or announcements.MAX_TITLE)
+    max_body = int(modules.setting("announcements", "MAX_BODY", announcements.MAX_BODY) or announcements.MAX_BODY)
     title = payload.get("title")
-    if title is not None and (not str(title).strip() or len(str(title)) > announcements.MAX_TITLE):
-        raise HTTPException(status_code=422, detail="Заголовок должен быть от 1 до 120 символов")
+    if title is not None and (not str(title).strip() or len(str(title).strip()) > max_title):
+        raise HTTPException(status_code=422, detail=f"Заголовок должен быть от 1 до {max_title} символов")
+    body = _announcement_body_text(payload["body"]) if "body" in payload else None
+    if body is not None and len(body) > max_body:
+        raise HTTPException(status_code=422, detail="Текст слишком длинный")
     category = payload.get("category")
     if category is not None and category not in announcements.category_keys(engine):
         raise HTTPException(status_code=422, detail="Неизвестная категория")
     try:
         updated = announcements.update(
             engine, announcement_id,
-            title=title, body=payload.get("body"), category=category,
+            title=title, body=body, category=category,
             start_at=payload.get("start_at"),
             pinned=bool(payload["pinned"]) if "pinned" in payload else None,
         )

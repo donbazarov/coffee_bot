@@ -16,7 +16,7 @@
   const view = document.getElementById('chat-view');
   if (!view || !window.Neft) return; // страница входа/гость — чата нет
 
-  const { api, escapeHtml, avatarMarkup, showToast, setView, kbSearchPages, kbPageLinkTitle } = window.Neft;
+  const { api, escapeHtml, avatarMarkup, showToast, setView, kbSearchPages, kbPageLinkTitle, searchLinkTargets } = window.Neft;
   const ME = window.Neft.user.id;
   const MANAGER = Boolean(window.Neft.can?.('chat_moderation'));
   const PAGE = 30;
@@ -87,8 +87,9 @@
     mentionItems: [],
     mentionIndex: 0,
     pageItems: [],       // страницы базы знаний для подсказки `@`
-    pageQuery: null,     // запрос, под который получены pageItems
-    pageLoading: false,  // поиск статей ещё идёт (попап нельзя закрывать)
+    annItems: [],        // анонсы для подсказки `@`
+    pageQuery: null,     // запрос, под который получены pageItems/annItems
+    pageLoading: false,  // поиск статей/анонсов ещё идёт (попап нельзя закрывать)
     pageSeq: 0,          // защита от «опоздавших» ответов поиска
     roomVisibility: 'all',
     attachMenuOpen: false,
@@ -153,12 +154,7 @@
   }
 
   function linkify(text) {
-    // Ссылки на статьи (`@[Заголовок](kb:12)`) подставляем после упоминаний
-    // людей: маркер начинается с `@[`, под регулярку персон не попадает, а уже
-    // готовую ссылку второй проход не трогает.
-    return window.Neft.kbLinkify(
-      escapeHtml(text).replace(/(@[\p{L}\p{N}_.-]{1,64})/gu, '<span class="chat-mention">$1</span>'),
-    ).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+    return window.Neft.kbLinkify(escapeHtml(text), { autoUrls: true });
   }
 
   function plural(count, one, few, many) {
@@ -322,6 +318,7 @@
     state.mentionItems = [];
     state.mentionIndex = 0;
     state.pageItems = [];
+    state.annItems = [];
     state.pageQuery = null;
     state.pageLoading = false;
     state.pageSeq += 1;              // «опоздавшие» ответы поиска уже не нужны
@@ -331,19 +328,23 @@
     el.mentions.innerHTML = '';
   }
 
-  /* Поиск статей асинхронный: пока он идёт, показываем только сотрудников, а
-     результат подмешиваем, если попап всё ещё открыт с тем же токеном. */
+  /* Поиск статей и анонсов асинхронный: пока он идёт, показываем сотрудников,
+     а результат подмешиваем, если попап всё ещё открыт с тем же токеном. */
   function requestPageTargets(needle) {
     state.pageQuery = needle;
     state.pageItems = [];
+    state.annItems = [];
     state.pageLoading = true;
     const seq = ++state.pageSeq;
     clearTimeout(pageSearchTimer);
     pageSearchTimer = setTimeout(async () => {
-      const items = await kbSearchPages(needle);
+      const data = searchLinkTargets
+        ? await searchLinkTargets(needle, { types: 'kb,ann', limit: 5 })
+        : { kb: await kbSearchPages(needle), announcements: [] };
       if (seq !== state.pageSeq) return;
       state.pageLoading = false;
-      state.pageItems = Array.isArray(items) ? items : [];
+      state.pageItems = Array.isArray(data?.kb) ? data.kb : [];
+      state.annItems = Array.isArray(data?.announcements) ? data.announcements : [];
       if (mentionQuery()) renderMentions();
     }, 150);
   }
@@ -353,12 +354,12 @@
     const context = mentionQuery();
     if (!context) { closeMentions(); return; }
     const needle = context.query.toLowerCase();
-    // Статьи ищем на сервере (с дебаунсом), людей — в памяти: контактов немного.
+    // Статьи и анонсы ищем на сервере (с дебаунсом), людей — в памяти: контактов немного.
     if (state.pageQuery !== needle) requestPageTargets(needle);
     // Результат сервера не перефильтровываем: он ищет и по тегам, и по
-    // справочнику — локальная проверка по заголовку выбрасывала бы часть
-    // совпадений. `pageQuery` лишь отсекает ответ на устаревший запрос.
+    // справочнику, и по тексту анонсов. `pageQuery` лишь отсекает ответ на устаревший запрос.
     const pages = state.pageQuery === needle ? state.pageItems : [];
+    const anns = state.pageQuery === needle ? state.annItems : [];
     // Сначала те, чьё имя или @-handle начинается с набранного, потом остальные.
     const people = state.contacts
       .map((person) => ({
@@ -376,23 +377,25 @@
       })
       .slice(0, 6);
     const pageRows = pages.slice(0, 5);
-    const personRows = people.slice(0, pageRows.length ? 4 : 5);
+    const annRows = anns.slice(0, 4);
+    const personRows = people.slice(0, (pageRows.length || annRows.length) ? 4 : 5);
     const items = [
       ...pageRows.map((page) => ({ kind: 'page', key: `p${Number(page.id)}`, page })),
+      ...annRows.map((ann) => ({ kind: 'ann', key: `a${Number(ann.id)}`, ann })),
       ...personRows.map((entry) => ({ kind: 'user', key: `u${Number(entry.person.id)}`, person: entry.person, handle: entry.handle })),
     ];
     if (!items.length) {
-      // Статьи ещё ищутся — попап не закрываем. Иначе он «пропадает» на втором
+      // Статьи/анонсы ещё ищутся — попап не закрываем. Иначе он «пропадает» на втором
       // символе: сотрудников с таким началом имени нет, а ответ поиска ещё в пути.
       if (!state.pageLoading) { closeMentions(); return; }
       state.mentionItems = [];
       state.mentionIndex = 0;
-      el.mentions.innerHTML = '<p class="chat-mention-group">База знаний</p>'
-        + '<p class="chat-mention-empty">Ищем статью…</p>';
+      el.mentions.innerHTML = '<p class="chat-mention-group">Поиск</p>'
+        + '<p class="chat-mention-empty">Ищем…</p>';
       el.mentions.hidden = false;
       return;
     }
-    // Страницы приезжают позже людей: держим подсветку на том же пункте, чтобы
+    // Результаты поиска приезжают позже людей: держим подсветку на том же пункте, чтобы
     // Enter не срабатывал по внезапно подменившемуся элементу.
     const previousKey = (state.mentionItems[state.mentionIndex] || {}).key || '';
     state.mentionItems = items;
@@ -402,21 +405,24 @@
       : Math.min(state.mentionIndex, items.length - 1);
 
     let group = null;
+    const groupLabels = { page: 'База знаний', ann: 'Анонсы', user: 'Сотрудники' };
     const rows = [];
     items.forEach((item, index) => {
       if (!el.mentions) return;
       if (item.kind !== group) {
         group = item.kind;
-        rows.push(`<p class="chat-mention-group">${item.kind === 'page' ? 'База знаний' : 'Сотрудники'}</p>`);
+        rows.push(`<p class="chat-mention-group">${groupLabels[item.kind]}</p>`);
       }
       const active = index === state.mentionIndex;
       const cls = `chat-mention-item${active ? ' is-active' : ''}`;
       const aria = `type="button" role="option" aria-selected="${active}" data-mention-index="${index}"`;
-      if (item.kind === 'page') {
+      if (item.kind === 'page' || item.kind === 'ann') {
+        const entry = item.kind === 'ann' ? item.ann : item.page;
+        const icon = item.kind === 'ann' ? 'i-bell' : 'i-book';
         rows.push(`<button class="${cls}" ${aria}>
-      <span class="chat-mention-icon"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg></span>
-      <span class="chat-mention-name">${escapeHtml(item.page.title)}</span>
-      <span class="chat-mention-handle">${escapeHtml(item.page.category_label || '')}</span>
+      <span class="chat-mention-icon"><svg class="icon" aria-hidden="true"><use href="#${icon}"></use></svg></span>
+      <span class="chat-mention-name">${escapeHtml(entry.title)}</span>
+      <span class="chat-mention-handle">${escapeHtml(entry.category_label || '')}</span>
     </button>`);
       } else {
         const person = item.person;
@@ -431,15 +437,18 @@
     el.mentions.hidden = false;
   }
 
-  /* Вставка зависит от выбора: сотрудник — `@Имя`, статья — маркер
-     `@[Заголовок](kb:12)`, который `kbLinkify` рисует ссылкой. */
+  /* Вставка зависит от выбора: сотрудник — `@Имя`, статья — `@[Заголовок](kb:12)`,
+     анонс — `@[Заголовок](ann:7)`. */
   function applyMention(index) {
     const item = state.mentionItems[index];
     const context = mentionQuery();
     if (!item || !context) { closeMentions(); return; }
-    const inserted = item.kind === 'page'
-      ? `@[${kbPageLinkTitle(item.page.title)}](kb:${Number(item.page.id)}) `
-      : `@${item.handle} `;
+    let inserted = `@${item.handle} `;
+    if (item.kind === 'page') {
+      inserted = `@[${kbPageLinkTitle(item.page.title, 'Страница')}](kb:${Number(item.page.id)}) `;
+    } else if (item.kind === 'ann') {
+      inserted = `@[${kbPageLinkTitle(item.ann.title, 'Анонс')}](ann:${Number(item.ann.id)}) `;
+    }
     const value = el.input.value;
     el.input.value = value.slice(0, context.start) + inserted + value.slice(context.caret);
     const caret = context.start + inserted.length;

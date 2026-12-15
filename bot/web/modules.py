@@ -165,7 +165,7 @@ SETTINGS_SCHEMA: dict[str, tuple[dict[str, Any], ...]] = {
     ),
     "announcements": (
         {"key": "MAX_TITLE", "label": "Макс. длина заголовка", "type": "int", "min": 10, "max": 500},
-        {"key": "MAX_BODY", "label": "Макс. длина текста", "type": "int", "min": 100, "max": 20000},
+        {"key": "MAX_BODY", "label": "Макс. длина текста", "type": "int", "min": 100, "max": 200000},
         {"key": "MAX_LABEL", "label": "Макс. длина названия", "type": "int", "min": 5, "max": 200},
         {"key": "MAX_LIST", "label": "Макс. размер выборки ленты", "type": "int", "min": 1, "max": 500},
     ),

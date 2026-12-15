@@ -967,6 +967,11 @@ body.shift-dragging .matrix-cell { cursor: grabbing; }
 .announcement-meta { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .announcement-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .announcement-body { margin: 7px 0 0; color: var(--text-soft); font-size: 13px; line-height: 1.65; white-space: pre-line; overflow-wrap: anywhere; }
+#announcements-list .announcement { cursor: default; }
+.announcement-body.kb-content { white-space: normal; }
+.announcement-body.kb-content > :first-child { margin-top: 0; }
+.announcement-body.kb-content > :last-child { margin-bottom: 0; }
+.announcement-body.kb-content .kb-image img { max-width: min(420px, 100%); }
 .announcement-gallery { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
 .announcement-gallery img { width: 108px; height: 76px; object-fit: cover; border: 1px solid var(--line); }
 /* Подвал карточки: теги (пин, категория, дата-чип), мета (дата · автор) и кнопки.
@@ -1660,9 +1665,10 @@ body { transition: background-color .3s ease, color .3s ease; }
 .kb-pantone-custom[hidden] { display: none; }
 .kb-pantone-custom label { flex: 1 1 150px; margin: 0; }
 .kb-pantone-custom input[type="color"] { width: 100%; }
-/* Редактор текста страницы: тулбар форматирования над textarea. Селекторы
-   квалифицируем через .kb-dialog, иначе .user-dialog label (display/margin)
-   перебивает оформление кнопок по специфичности. */
+/* Редактор текста страницы и анонса: ширина модалки и тулбар форматирования
+   над textarea. Селекторы квалифицируем через .kb-dialog, иначе .user-dialog label
+   (display/margin) перебивает оформление кнопок по специфичности. */
+.user-dialog.kb-dialog { width: min(620px, calc(100% - 28px)); }
 .kb-dialog .kb-editor { display: grid; }
 .kb-dialog .kb-editor textarea { margin-top: 0; }
 .kb-dialog .kb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px; border: 1px solid var(--line); border-bottom: 0; background: var(--surface-sunken); }
@@ -2971,8 +2977,11 @@ body { transition: background-color .3s ease, color .3s ease; }
 .page-link-item.is-active,
 .page-link-item:hover { background: var(--accent-soft); }
 .page-link-item .icon { width: 16px; height: 16px; flex: 0 0 auto; color: var(--muted); }
+.page-link-avatar { display: grid; width: 24px; height: 24px; flex: 0 0 auto; place-items: center; overflow: hidden; border: 1px solid var(--accent-line); border-radius: 50%; color: var(--accent); font: 600 10px var(--sans); }
+.page-link-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .page-link-name { min-width: 0; flex: 1 1 auto; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .page-link-section { flex: 0 0 auto; color: var(--muted); font: 11px var(--mono); }
+.page-link-empty { margin: 0; padding: 8px 9px; color: var(--dim); font-size: 12px; }
 
 /* Иконка статьи в подсказке чата — того же размера, что и аватар сотрудника. */
 .chat-mention-icon { display: grid; width: 24px; height: 24px; flex: 0 0 auto; place-items: center; color: var(--muted); }
