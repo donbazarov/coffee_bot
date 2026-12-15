@@ -551,6 +551,8 @@ def _page_summary(row: dict[str, Any]) -> dict[str, Any]:
         reference = {
             "type": "equipment", "name": row["part_name"], "model": row["part_model"],
             "category": row["part_category"],
+            "category_label": row.get("part_category_label"),
+            "category_position": row.get("part_category_position"),
         }
     return {
         "id": row["id"], "parent_id": row["parent_id"], "title": row["title"],
@@ -572,7 +574,10 @@ def _page_matches_query(item: dict[str, Any], needle: str) -> bool:
     if any(needle in str(tag).lower() for tag in item.get("tags") or []):
         return True
     reference = item.get("reference") or {}
-    return needle in str(reference.get("name") or "").lower()
+    for field in ("name", "category", "category_label", "model"):
+        if needle in str(reference.get(field) or "").lower():
+            return True
+    return False
 
 
 def list_pages(engine: Engine, category: str | None = None, query: str | None = None) -> list[dict[str, Any]]:
@@ -588,12 +593,14 @@ def list_pages(engine: Engine, category: str | None = None, query: str | None = 
                    u.display_name AS author_name,
                    b.name AS bean_name, b.roast_type, b.pantone_color, b.is_active AS bean_active,
                    d.category AS drink_category, d.is_active AS drink_active,
-                   e.name AS part_name, e.model AS part_model, e.category_code AS part_category
+                   e.name AS part_name, e.model AS part_model, e.category_code AS part_category,
+                   ec.label AS part_category_label, ec.position AS part_category_position
             FROM kb_pages p
             LEFT JOIN users u ON u.id = p.author_id
             LEFT JOIN coffee_beans b ON b.page_id = p.id
             LEFT JOIN menu_drinks d ON d.page_id = p.id
             LEFT JOIN equipment_parts e ON e.page_id = p.id
+            LEFT JOIN equipment_categories ec ON ec.code = e.category_code
             WHERE (:category IS NULL OR p.category = :category)
             ORDER BY p.category ASC, p.title COLLATE NOCASE ASC
         """), {"category": category}).mappings().all()
@@ -784,6 +791,7 @@ def kb_list_pages(category: str | None = None, q: str | None = None,
         "items": list_pages(engine, category, q),
         "sections": kb_sections(),
         "categories": list(section_keys()),
+        "drink_categories": list(_cfg("DRINK_CATEGORIES") or DRINK_CATEGORIES),
     }
 
 

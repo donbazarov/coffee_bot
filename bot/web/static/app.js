@@ -5088,7 +5088,9 @@ const kbState = {
   items: [],
   sections: KB_SECTIONS.slice(),
   categories: KB_SECTIONS.map((item) => item.key),
+  drinkCategories: [],
   filter: KB_CATEGORY_ALL,
+  tag: '',
   query: '',
   selectedId: null,
   current: null,
@@ -5098,8 +5100,11 @@ const kbState = {
   recipesPageId: null,
   ready: false,
   canEdit: can('kb_edit'),
+  grouped: true,
   expanded: new Set(),
   openCategories: new Set(),
+  closedSubgroups: new Set(),
+  openArchives: new Set(),
   expandedLoaded: false,
   treeOpen: true,
   // Категории запчастей для карточки раздела «Оборудование» (тянутся из модуля ТО).
@@ -5182,9 +5187,10 @@ function kbReferenceSwatch(reference) {
 }
 
 /* Краткая метка справочника по правому краю пункта дерева: обжарка — для зерна,
-   категория — для напитка, модель/категория — для оборудования. */
-function kbReferenceBadge(reference) {
-  if (!reference) return '';
+   категория — для напитка, модель/категория — для оборудования. Внутри
+   автогруппы дублирующуюся подпись скрываем (`hideRef` / `hideCategoryOnly`). */
+function kbReferenceBadge(reference, options) {
+  if (!reference || (options && options.hideRef)) return '';
   if (reference.type === 'beans') {
     const roast = kbRoastLabel(reference.roast_type) || reference.roast_type || '';
     return roast ? `<span class="kb-ref">${escapeHtml(roast)}</span>` : '';
@@ -5194,7 +5200,9 @@ function kbReferenceBadge(reference) {
     return category ? `<span class="kb-ref kb-ref-plain">${escapeHtml(category)}</span>` : '';
   }
   if (reference.type === 'equipment') {
-    const label = reference.model || reference.category || '';
+    const label = options && options.hideCategoryOnly
+      ? (reference.model || '')
+      : (reference.model || reference.category_label || reference.category || '');
     return label ? `<span class="kb-ref kb-ref-plain">${escapeHtml(label)}</span>` : '';
   }
   return '';
@@ -5230,29 +5238,101 @@ function kbHighlight(value, query) {
   return result + escapeHtml(text.slice(cursor));
 }
 
-/* --- Оглавление: раскрытие разделов и узлов (fold down) ------------------- */
+/* --- Оглавление: группировка, архив, теги раздела, раскрытие (kb-nav.js) -- */
+
+function kbNavOptions() {
+  return {
+    grouped: kbState.grouped,
+    drinkCategories: kbState.drinkCategories,
+    roastLabels: KB_ROAST_LABELS,
+  };
+}
 
 function kbLoadExpanded() {
   if (kbState.expandedLoaded) return;
   kbState.expandedLoaded = true;
-  let stored = null;
-  try { stored = JSON.parse(localStorage.getItem(KB_EXPANDED_KEY) || 'null'); } catch (error) { stored = null; }
-  if (stored && typeof stored === 'object') {
-    if (Array.isArray(stored.nodes)) kbState.expanded = new Set(stored.nodes.map(Number));
-    if (Array.isArray(stored.categories)) kbState.openCategories = new Set(stored.categories.map(String));
-  } else {
-    // Первый вход: разворачиваем все разделы, чтобы оглавление не казалось пустым.
-    kbState.openCategories = new Set(kbState.categories);
-  }
+  kbState.grouped = window.NeftKbNav.loadGrouped();
+  const loaded = window.NeftKbNav.loadNavState(KB_EXPANDED_KEY, kbState.categories);
+  kbState.expanded = loaded.expanded;
+  kbState.openCategories = loaded.openCategories;
+  kbState.closedSubgroups = loaded.closedSubgroups;
+  kbState.openArchives = loaded.openArchives;
 }
 
 function kbSaveExpanded() {
-  try {
-    localStorage.setItem(KB_EXPANDED_KEY, JSON.stringify({
-      nodes: [...kbState.expanded],
-      categories: [...kbState.openCategories],
-    }));
-  } catch (error) { /* приватный режим — просто не запоминаем */ }
+  window.NeftKbNav.saveNavState(KB_EXPANDED_KEY, kbState);
+}
+
+function kbBuildVisibleModel() {
+  const query = kbState.query.trim();
+  const tag = kbState.tag.trim();
+  const forceOpen = Boolean(query) || Boolean(tag);
+  const singleSection = kbState.filter !== KB_CATEGORY_ALL;
+  const base = singleSection
+    ? kbState.items.filter((item) => item.category === kbState.filter)
+    : kbState.items;
+  const visible = base.filter((item) =>
+    window.NeftKbNav.matchesTag(item, tag)
+    && window.NeftKbNav.matchesQuery(item, query, KB_ROAST_LABELS),
+  );
+  const categories = singleSection ? [kbState.filter] : kbState.categories;
+  const opts = kbNavOptions();
+  const sectionsModel = [];
+  for (const key of categories) {
+    const items = visible.filter((item) => item.category === key);
+    if (!items.length) continue;
+    sectionsModel.push({
+      key,
+      items,
+      blocks: window.NeftKbNav.buildSectionBlocks(key, items, opts),
+    });
+  }
+  return { base, visible, sectionsModel, forceOpen, singleSection };
+}
+
+function kbRenderSectionTags() {
+  const container = document.querySelector('#kb-tag-filters');
+  if (!container) return;
+  const base = kbState.filter === KB_CATEGORY_ALL
+    ? kbState.items
+    : kbState.items.filter((item) => item.category === kbState.filter);
+  const tags = window.NeftKbNav.collectSectionTags(base);
+  if (kbState.tag && !tags.some((t) => t.key === kbState.tag.toLowerCase())) {
+    kbState.tag = '';
+  }
+  window.NeftKbNav.renderTagChips(container, tags, kbState.tag, escapeHtml);
+}
+
+function kbSyncTreeControls(model) {
+  const bar = document.querySelector('#kb-tree-controls');
+  if (!bar) return;
+  const current = model || kbBuildVisibleModel();
+  bar.hidden = kbState.items.length === 0;
+  const groupBtn = document.querySelector('#kb-group-toggle');
+  if (groupBtn) {
+    const showGroup = kbState.filter === KB_CATEGORY_ALL
+      || window.NeftKbNav.sectionSupportsGrouping(kbState.filter);
+    groupBtn.hidden = !showGroup;
+    groupBtn.classList.toggle('is-active', kbState.grouped);
+    groupBtn.setAttribute('aria-pressed', kbState.grouped ? 'true' : 'false');
+    groupBtn.title = kbState.grouped
+      ? 'Группировка включена (нажмите для списка А–Я)'
+      : 'Включить группировку в системных разделах';
+  }
+  const collapseBtn = document.querySelector('#kb-collapse-all');
+  if (collapseBtn) {
+    const disabled = current.forceOpen || !current.sectionsModel.length;
+    collapseBtn.disabled = disabled;
+    const action = window.NeftKbNav.getCollapseAction(kbState, current.sectionsModel, current.singleSection);
+    const expand = action === 'expand';
+    const iconUse = collapseBtn.querySelector('use');
+    const label = collapseBtn.querySelector('span');
+    if (iconUse) iconUse.setAttribute('href', expand ? '#i-expand-all' : '#i-collapse-all');
+    if (label) label.textContent = expand ? 'Развернуть всё' : 'Свернуть всё';
+    collapseBtn.title = disabled
+      ? 'Очистите поиск или фильтр по тегу'
+      : (expand ? 'Развернуть разделы и группы' : 'Свернуть разделы и группы');
+  }
 }
 
 function kbToggleNode(id) {
@@ -5266,16 +5346,62 @@ function kbToggleNode(id) {
   const fold = toggle && toggle.closest('.kb-leaf') ? toggle.closest('.kb-leaf').querySelector(':scope > .kb-fold') : null;
   if (toggle) { toggle.classList.toggle('is-open', open); toggle.setAttribute('aria-expanded', open ? 'true' : 'false'); }
   if (fold) fold.classList.toggle('is-open', open);
+  kbSyncTreeControls();
 }
 
 function kbToggleCategory(key) {
   const open = !kbState.openCategories.has(key);
   if (open) kbState.openCategories.add(key); else kbState.openCategories.delete(key);
   kbSaveExpanded();
-  const head = document.querySelector(`.kb-category-head[data-kb-category-toggle="${key}"]`);
-  const fold = head && head.closest('.kb-category') ? head.closest('.kb-category').querySelector('.kb-fold') : null;
+  const head = document.querySelector(`.kb-category-head[data-kb-category-toggle="${CSS.escape(key)}"]`);
+  const fold = head && head.closest('.kb-category') ? head.closest('.kb-category').querySelector(':scope > .kb-fold') : null;
   if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
   if (fold) fold.classList.toggle('is-open', open);
+  kbSyncTreeControls();
+}
+
+function kbToggleSubgroup(sectionKey, blockKey, isArchive) {
+  const open = window.NeftKbNav.toggleSubgroupState(kbState, sectionKey, blockKey, isArchive);
+  kbSaveExpanded();
+  const id = window.NeftKbNav.subgroupId(sectionKey, blockKey);
+  const head = document.querySelector(`.kb-subgroup-head[data-kb-subgroup-id="${CSS.escape(id)}"]`);
+  const fold = head && head.closest('.kb-subgroup') ? head.closest('.kb-subgroup').querySelector(':scope > .kb-fold') : null;
+  if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (fold) fold.classList.toggle('is-open', open);
+  kbSyncTreeControls();
+}
+
+function kbToggleCollapseAll() {
+  const model = kbBuildVisibleModel();
+  if (model.forceOpen || !model.sectionsModel.length) return;
+  window.NeftKbNav.applyCollapseAll(kbState, model.sectionsModel, model.singleSection);
+  kbSaveExpanded();
+  const tree = document.querySelector('#kb-tree');
+  if (tree) {
+    tree.querySelectorAll('.kb-category-head[data-kb-category-toggle]').forEach((head) => {
+      const key = head.dataset.kbCategoryToggle;
+      const open = kbState.openCategories.has(key);
+      head.setAttribute('aria-expanded', open ? 'true' : 'false');
+      head.closest('.kb-category')?.querySelector(':scope > .kb-fold')?.classList.toggle('is-open', open);
+    });
+    tree.querySelectorAll('.kb-subgroup-head[data-kb-subgroup-id]').forEach((head) => {
+      const open = window.NeftKbNav.isSubgroupOpen(
+        kbState,
+        head.dataset.kbSubgroupSection,
+        { key: head.dataset.kbSubgroupKey, isArchive: head.dataset.kbSubgroupArchive === '1' },
+        false,
+      );
+      head.setAttribute('aria-expanded', open ? 'true' : 'false');
+      head.closest('.kb-subgroup')?.querySelector(':scope > .kb-fold')?.classList.toggle('is-open', open);
+    });
+    tree.querySelectorAll('[data-kb-toggle]').forEach((toggle) => {
+      const open = kbState.expanded.has(Number(toggle.dataset.kbToggle));
+      toggle.classList.toggle('is-open', open);
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      toggle.closest('.kb-leaf')?.querySelector(':scope > .kb-fold')?.classList.toggle('is-open', open);
+    });
+  }
+  kbSyncTreeControls(model);
 }
 
 /* --- Панель оглавления: сворачивание целиком + плавающая кнопка ----------- */
@@ -5337,75 +5463,76 @@ function setupKbTreeFab() {
   }
 }
 
-/* Разворачивает путь к странице, чтобы выбранный узел был виден в дереве. */
+/* Разворачивает путь к странице (раздел, предки и подгруппа, включая Архив). */
 function kbExpandPath(id) {
-  const byId = new Map(kbState.items.map((item) => [item.id, item]));
-  let node = byId.get(Number(id));
-  const guard = new Set();
-  while (node && node.parent_id != null && byId.has(node.parent_id) && !guard.has(node.id)) {
-    guard.add(node.id);
-    kbState.expanded.add(node.parent_id);
-    kbState.openCategories.add(node.category);
-    node = byId.get(node.parent_id);
-  }
-  if (node) kbState.openCategories.add(node.category);
+  window.NeftKbNav.expandPathToItem(kbState, kbState.items, id, kbNavOptions());
 }
 
-/* Дерево одной категории: корни — страницы без родителя (или с родителем вне
-   выборки), дети — по parent_id. Узлы с детьми сворачиваются (fold down). */
-function kbCategoryTree(items) {
+/* Дерево одного блока/категории: корни — страницы без родителя (или с родителем
+   вне выборки), дети — по parent_id. Узлы с детьми сворачиваются (fold down). */
+function kbCategoryTree(items, badgeOptions) {
   const ids = new Set(items.map((item) => item.id));
   const byParent = (parentId) => items
     .filter((item) => item.parent_id === parentId)
     .sort((a, b) => String(a.title).localeCompare(String(b.title), 'ru'));
   const hasHierarchy = items.some((item) => item.parent_id != null && item.parent_id !== item.id && ids.has(item.parent_id));
+  const forceOpen = Boolean(kbState.query.trim()) || Boolean(kbState.tag.trim());
   const build = (list, depth) => `<ul class="kb-group">${list.map((item) => {
     const active = item.id === kbState.selectedId;
     const children = byParent(item.id);
     const hasChildren = children.length > 0;
-    const open = hasChildren && (kbState.expanded.has(item.id) || Boolean(kbState.query));
+    const open = hasChildren && (kbState.expanded.has(item.id) || forceOpen);
     const toggle = hasHierarchy
       ? `<button class="kb-node-toggle${open ? ' is-open' : ''}${hasChildren ? '' : ' kb-node-toggle-empty'}" type="button"${hasChildren ? ` data-kb-toggle="${item.id}"` : ''} aria-expanded="${open ? 'true' : 'false'}" aria-label="${open ? 'Свернуть' : 'Развернуть'}"${hasChildren ? '' : ' tabindex="-1" aria-hidden="true"'}><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>`
       : '';
-    return `<li class="kb-leaf"><div class="kb-node-row"><button class="kb-node${active ? ' is-active' : ''}" type="button"${active ? ' aria-current="true"' : ''} data-kb-open="${item.id}" style="--kb-depth:${depth}">${kbReferenceSwatch(item.reference)}<span class="kb-node-label">${kbHighlight(item.title, kbState.query)}</span>${kbReferenceBadge(item.reference)}</button>${toggle}</div>${hasChildren ? `<div class="kb-fold${open ? ' is-open' : ''}"><div class="kb-fold-inner">${build(children, depth + 1)}</div></div>` : ''}</li>`;
+    return `<li class="kb-leaf"><div class="kb-node-row"><button class="kb-node${active ? ' is-active' : ''}" type="button"${active ? ' aria-current="true"' : ''} data-kb-open="${item.id}" style="--kb-depth:${depth}">${kbReferenceSwatch(item.reference)}<span class="kb-node-label">${kbHighlight(item.title, kbState.query)}</span>${kbReferenceBadge(item.reference, badgeOptions)}</button>${toggle}</div>${hasChildren ? `<div class="kb-fold${open ? ' is-open' : ''}"><div class="kb-fold-inner">${build(children, depth + 1)}</div></div>` : ''}</li>`;
   }).join('')}</ul>`;
   const roots = items
-    .filter((item) => item.parent_id == null || !ids.has(item.parent_id))
+    .filter((item) => item.parent_id == null || item.parent_id === item.id || !ids.has(item.parent_id))
     .sort((a, b) => String(a.title).localeCompare(String(b.title), 'ru'));
   return build(roots, 0);
 }
 
-/* Страница попадает в поиск по названию, тегам или имени связанного справочника. */
+/* Страница попадает в поиск по названию, тегам, категории, обжарке или модели. */
 function kbMatchesQuery(item) {
-  const query = kbState.query.trim().toLowerCase();
-  if (!query) return true;
-  if (String(item.title || '').toLowerCase().includes(query)) return true;
-  if (Array.isArray(item.tags) && item.tags.some((tag) => String(tag).toLowerCase().includes(query))) return true;
-  const reference = item.reference;
-  return Boolean(reference && reference.name && String(reference.name).toLowerCase().includes(query));
+  return window.NeftKbNav.matchesQuery(item, kbState.query, KB_ROAST_LABELS);
+}
+
+function kbRenderSectionBody(section, forceOpen) {
+  const hasNamed = section.blocks.some((block) => Boolean(block.key));
+  if (!hasNamed) {
+    const only = section.blocks[0];
+    return only ? kbCategoryTree(only.items, only) : '';
+  }
+  const blocksHtml = section.blocks.map((block) => {
+    const listHtml = kbCategoryTree(block.items, block);
+    if (!block.key) return listHtml;
+    const subId = window.NeftKbNav.subgroupId(section.key, block.key);
+    const open = window.NeftKbNav.isSubgroupOpen(kbState, section.key, block, forceOpen);
+    const archiveIcon = block.isArchive
+      ? '<svg class="icon kb-subgroup-icon" aria-hidden="true"><use href="#i-archive"></use></svg>'
+      : '';
+    return `<div class="kb-subgroup${block.isArchive ? ' kb-subgroup-archive' : ''}" data-kb-subgroup="${escapeHtml(subId)}"><button class="kb-subgroup-head" type="button" data-kb-subgroup-id="${escapeHtml(subId)}" data-kb-subgroup-section="${escapeHtml(section.key)}" data-kb-subgroup-key="${escapeHtml(block.key)}" data-kb-subgroup-archive="${block.isArchive ? '1' : '0'}" aria-expanded="${open ? 'true' : 'false'}">${archiveIcon}<span class="kb-subgroup-title">${escapeHtml(block.label)}</span><span class="kb-category-count">${block.items.length}</span><svg class="icon kb-subgroup-chevron" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button><div class="kb-fold${open ? ' is-open' : ''}"><div class="kb-fold-inner">${listHtml}</div></div></div>`;
+  });
+  return `<div class="kb-subgroups">${blocksHtml.join('')}</div>`;
 }
 
 function renderKbTree() {
   const node = document.querySelector('#kb-tree');
   if (!node) return;
-  const query = kbState.query.trim();
-  const base = kbState.filter === KB_CATEGORY_ALL ? kbState.items : kbState.items.filter((item) => item.category === kbState.filter);
-  const visible = query ? base.filter(kbMatchesQuery) : base;
+  const model = kbBuildVisibleModel();
   const count = document.querySelector('#kb-count');
-  if (count) count.textContent = String(visible.length);
-  if (!visible.length) {
-    node.innerHTML = `<p class="kb-empty kb-empty-tree">${query ? 'Ничего не найдено' : 'Пока нет страниц'}</p>`;
+  if (count) count.textContent = String(model.visible.length);
+  kbSyncTreeControls(model);
+  if (!model.visible.length) {
+    node.innerHTML = `<p class="kb-empty kb-empty-tree">${model.forceOpen ? 'Ничего не найдено' : 'Пока нет страниц'}</p>`;
     kbRenderPageNav();
     return;
   }
-  const categories = kbState.filter === KB_CATEGORY_ALL ? kbState.categories : [kbState.filter];
-  const parts = [];
-  for (const key of categories) {
-    const items = visible.filter((item) => item.category === key);
-    if (!items.length) continue;
-    const open = Boolean(query) || kbState.openCategories.has(key);
-    parts.push(`<section class="kb-category" data-kb-category="${key}"><button class="kb-category-head" type="button" data-kb-category-toggle="${key}" aria-expanded="${open ? 'true' : 'false'}"><span class="kb-category-title">${escapeHtml(kbCategoryLabel(key))}</span><span class="kb-category-count">${items.length}</span><svg class="icon kb-category-chevron" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button><div class="kb-fold${open ? ' is-open' : ''}"><div class="kb-fold-inner">${kbCategoryTree(items)}</div></div></section>`);
-  }
+  const parts = model.sectionsModel.map((section) => {
+    const open = model.forceOpen || kbState.openCategories.has(section.key);
+    return `<section class="kb-category" data-kb-category="${escapeHtml(section.key)}"><button class="kb-category-head" type="button" data-kb-category-toggle="${escapeHtml(section.key)}" aria-expanded="${open ? 'true' : 'false'}"><span class="kb-category-title">${escapeHtml(kbCategoryLabel(section.key))}</span><span class="kb-category-count">${section.items.length}</span><svg class="icon kb-category-chevron" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button><div class="kb-fold${open ? ' is-open' : ''}"><div class="kb-fold-inner">${kbRenderSectionBody(section, model.forceOpen)}</div></div></section>`;
+  });
   node.innerHTML = parts.join('');
   kbRenderPageNav();
 }
@@ -5558,8 +5685,10 @@ function renderKbPage() {
   }
   const meta = [`<span class="kb-chip">${escapeHtml(kbCategoryLabel(page.category))}</span>`];
   if (Array.isArray(page.tags) && page.tags.length) {
+    const activeTagKey = kbState.tag.trim().toLowerCase();
     for (const tag of page.tags) {
-      meta.push(`<button class="kb-tag" type="button" data-kb-tag="${escapeHtml(tag)}" title="Показать страницы с тегом">${kbHighlight(tag, kbState.query)}</button>`);
+      const tagSelected = activeTagKey && activeTagKey === String(tag).trim().toLowerCase();
+      meta.push(`<button class="kb-tag${tagSelected ? ' is-selected' : ''}" type="button" data-kb-tag="${escapeHtml(tag)}" title="Фильтровать раздел по тегу">${kbHighlight(tag, kbState.query)}</button>`);
     }
   }
   if (page.author_name) meta.push(`<span class="kb-meta">${escapeHtml(page.author_name)}</span>`);
@@ -5599,34 +5728,10 @@ function renderKbPage() {
   kbRenderPageNav();
 }
 
-/* Порядок страниц так, как они показаны в оглавлении: по разделам, внутри —
-   корни и их потомки по алфавиту. Учитывает фильтр раздела и строку поиска. */
+/* Порядок страниц так, как они показаны в оглавлении: с учётом групп, архива,
+   фильтра раздела, тега и поиска. */
 function kbOrderedIds() {
-  const query = kbState.query.trim();
-  const base = kbState.filter === KB_CATEGORY_ALL ? kbState.items : kbState.items.filter((item) => item.category === kbState.filter);
-  const visible = query ? base.filter(kbMatchesQuery) : base;
-  const categories = kbState.filter === KB_CATEGORY_ALL ? kbState.categories : [kbState.filter];
-  const order = [];
-  for (const key of categories) {
-    const items = visible.filter((item) => item.category === key);
-    if (!items.length) continue;
-    const ids = new Set(items.map((item) => item.id));
-    const byParent = (parentId) => items
-      .filter((item) => item.parent_id === parentId)
-      .sort((a, b) => String(a.title).localeCompare(String(b.title), 'ru'));
-    const roots = items
-      .filter((item) => item.parent_id == null || !ids.has(item.parent_id))
-      .sort((a, b) => String(a.title).localeCompare(String(b.title), 'ru'));
-    const seen = new Set();
-    const walk = (item) => {
-      if (seen.has(item.id)) return;
-      seen.add(item.id);
-      order.push(item.id);
-      for (const child of byParent(item.id)) walk(child);
-    };
-    for (const root of roots) walk(root);
-  }
-  return order;
+  return window.NeftKbNav.orderedIds(kbBuildVisibleModel().sectionsModel);
 }
 
 /* Стрелки-соседи и счётчик «N / всего» под статьёй. */
@@ -5715,7 +5820,9 @@ async function loadKnowledgeBase() {
       kbState.items = cached.items;
       if (Array.isArray(cached.sections) && cached.sections.length) kbApplySections(cached.sections);
       else if (Array.isArray(cached.categories) && cached.categories.length) kbState.categories = cached.categories;
+      if (Array.isArray(cached.drink_categories)) kbState.drinkCategories = cached.drink_categories;
       kbFilterChips();
+      kbRenderSectionTags();
       kbRenderCategorySelect();
       kbRenderTagSuggestions();
       renderKbTree();
@@ -5728,11 +5835,17 @@ async function loadKnowledgeBase() {
     const data = await api('/api/kb/pages');
     kbState.items = data.items || [];
     kbApplySections(data.sections);
+    if (Array.isArray(data.drink_categories)) kbState.drinkCategories = data.drink_categories;
     kbFilterChips();
+    kbRenderSectionTags();
     kbRenderCategorySelect();
     kbRenderTagSuggestions();
     renderKbTree();
-    syncCache(CACHE_KEY_KB_LIST, { items: kbState.items, sections: kbState.sections });
+    syncCache(CACHE_KEY_KB_LIST, {
+      items: kbState.items,
+      sections: kbState.sections,
+      drink_categories: kbState.drinkCategories,
+    });
     return true;
   } catch (error) {
     if (error.isOffline) {
@@ -5756,12 +5869,13 @@ async function openKnowledgeBase() {
   kbOpenTask = (async () => {
     kbLoadExpanded();
     kbLoadTreeOpen();
-    if (!kbState.ready) { kbFilterChips(); renderKbTree(); kbState.ready = true; }
+    if (!kbState.ready) { kbFilterChips(); kbRenderSectionTags(); renderKbTree(); kbState.ready = true; }
     setupKbTreeFab();
     kbSetTreeOpen(kbState.treeOpen, false);
     const ok = await loadKnowledgeBase();
-    // `pendingId` — цель перехода по ссылке; иначе показываем первую статью.
-    const target = kbState.pendingId || (ok && !kbState.current && kbState.items.length ? kbState.items[0].id : null);
+    // `pendingId` — цель перехода по ссылке; иначе показываем первую активную статью.
+    const firstVisible = kbOrderedIds()[0];
+    const target = kbState.pendingId || (ok && !kbState.current && kbState.items.length ? (firstVisible || kbState.items[0].id) : null);
     kbState.pendingId = null;
     if (target) await openKbPage(target);
     kbUpdateTreeFab();
@@ -5779,13 +5893,15 @@ async function openKbPageFromLink(id) {
   const numeric = Number(id);
   if (!numeric) return;
   kbState.pendingId = numeric;
-  // Фильтр раздела мог скрыть страницу в оглавлении — возвращаем «Все» заранее,
-  // чтобы оглавление, счётчик «N / всего» и переходы строились по полному списку.
+  // Фильтр раздела или тега мог скрыть страницу в оглавлении — возвращаем «Все»
+  // заранее, чтобы оглавление, счётчик «N / всего» и переходы строились по полному списку.
   kbState.filter = KB_CATEGORY_ALL;
+  kbState.tag = '';
   setView('kb');                 // запускает `openKnowledgeBase` — он прочтёт pendingId
   await openKnowledgeBase();
   kbState.pendingId = null;
   kbFilterChips();
+  kbRenderSectionTags();
   renderKbTree();
   // Модуль мог быть выключен (тогда раздел не открылся) — доводим вручную.
   if (Number(kbState.current?.id) !== numeric) await openKbPage(numeric);
@@ -6372,17 +6488,45 @@ function setupKbDrinkPhotos() {
   });
 }
 
+function kbSyncPageTagHighlight() {
+  const activeKey = kbState.tag.trim().toLowerCase();
+  document.querySelectorAll('#kb-page [data-kb-tag]').forEach((btn) => {
+    const selected = Boolean(activeKey) && activeKey === String(btn.dataset.kbTag || '').trim().toLowerCase();
+    btn.classList.toggle('is-selected', selected);
+  });
+}
+
 function setupKnowledgeBase() {
   document.querySelector('#kb-filters')?.addEventListener('click', (event) => {
     const chip = event.target.closest('[data-kb-filter]');
     if (!chip) return;
     kbState.filter = chip.dataset.kbFilter;
     kbFilterChips();
+    kbRenderSectionTags();
     renderKbTree();
+    kbSyncPageTagHighlight();
+  });
+  document.querySelector('#kb-tag-filters')?.addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-kb-tag-filter]');
+    if (!chip) return;
+    const picked = String(chip.dataset.kbTagFilter || '');
+    kbState.tag = kbState.tag.trim().toLowerCase() === picked.trim().toLowerCase() ? '' : picked;
+    kbRenderSectionTags();
+    renderKbTree();
+    kbSyncPageTagHighlight();
   });
   document.querySelector('#kb-tree')?.addEventListener('click', (event) => {
     const toggle = event.target.closest('[data-kb-toggle]');
     if (toggle) { kbToggleNode(Number(toggle.dataset.kbToggle)); return; }
+    const subgroup = event.target.closest('[data-kb-subgroup-id]');
+    if (subgroup) {
+      kbToggleSubgroup(
+        subgroup.dataset.kbSubgroupSection,
+        subgroup.dataset.kbSubgroupKey,
+        subgroup.dataset.kbSubgroupArchive === '1',
+      );
+      return;
+    }
     const category = event.target.closest('[data-kb-category-toggle]');
     if (category) { kbToggleCategory(category.dataset.kbCategoryToggle); return; }
     const node = event.target.closest('[data-kb-open]');
@@ -6392,10 +6536,24 @@ function setupKnowledgeBase() {
   document.querySelector('#kb-page')?.addEventListener('click', (event) => {
     const tag = event.target.closest('[data-kb-tag]');
     if (tag) {
-      const root = document.querySelector('#kb-search');
-      kbState.query = tag.dataset.kbTag;
-      if (root) root.value = kbState.query;
+      const picked = String(tag.dataset.kbTag || '');
+      kbState.tag = kbState.tag.trim().toLowerCase() === picked.trim().toLowerCase() ? '' : picked;
+      if (kbState.tag && kbState.filter !== KB_CATEGORY_ALL) {
+        const hasInFilter = kbState.items.some((item) =>
+          item.category === kbState.filter && window.NeftKbNav.matchesTag(item, kbState.tag),
+        );
+        if (!hasInFilter) {
+          kbState.filter = KB_CATEGORY_ALL;
+          kbFilterChips();
+        }
+      }
+      kbRenderSectionTags();
       renderKbTree();
+      kbSyncPageTagHighlight();
+      if (kbState.tag && kbIsNarrow()) {
+        kbSetTreeOpen(true);
+        document.querySelector('.kb-tree-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
       return;
     }
     const recipe = event.target.closest('[data-kb-recipe]');
@@ -6494,6 +6652,12 @@ function setupKnowledgeBase() {
   setupKbEditor();
   setupKbDrinkPhotos();
   setupKbTags();
+  document.querySelector('#kb-group-toggle')?.addEventListener('click', () => {
+    kbState.grouped = !kbState.grouped;
+    window.NeftKbNav.saveGrouped(kbState.grouped);
+    renderKbTree();
+  });
+  document.querySelector('#kb-collapse-all')?.addEventListener('click', kbToggleCollapseAll);
   document.querySelector('#kb-tree-toggle')?.addEventListener('click', () => kbSetTreeOpen(!kbState.treeOpen));
   setupKbTreeFab();
   const form = document.querySelector('#kb-page-form');

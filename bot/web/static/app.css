@@ -2105,6 +2105,46 @@ body { transition: background-color .3s ease, color .3s ease; }
 .kb-tag { display: inline-flex; align-items: center; gap: 5px; padding: 3px 11px; border: 1px solid var(--line-strong); background: var(--surface-sunken); color: var(--text-soft); font: 11px var(--mono); border-radius: 999px; cursor: pointer; transition: border-color .2s, color .2s, background-color .2s; }
 .kb-tag::before { content: "#"; color: var(--dim); }
 .kb-tag:hover { border-color: var(--accent-line); color: var(--text); background: var(--accent-soft); }
+.kb-tag.is-selected { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+
+/* Теги раздела: контекстная строка чипов под фильтром разделов. */
+.kb-tag-filters { margin: -6px 0 14px; }
+.kb-tag-filters[hidden] { display: none; }
+.kb-tag-filter { font-family: var(--mono); font-size: 11px; gap: 4px; padding: 5px 11px; }
+.kb-tag-hash { color: var(--dim); }
+.kb-tag-filter.is-selected .kb-tag-hash { color: var(--accent-ink); }
+.kb-tag-filter b { margin-left: 2px; color: var(--muted); font: 500 10px var(--mono); }
+.kb-tag-filter.is-selected b { color: var(--text-soft); }
+.kb-tag-chip-x { width: 12px; height: 12px; margin-left: 2px; color: var(--text-soft); }
+
+/* Панель управления оглавлением: «По группам» и «Свернуть всё». */
+.kb-tree-controls { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; }
+.kb-tree-controls[hidden] { display: none; }
+.kb-tree-ctrl { flex: 1 1 0%; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-sunken); color: var(--muted); font: 500 11px/1.2 var(--sans); white-space: nowrap; cursor: pointer; transition: border-color .18s, background-color .18s, color .18s; }
+.kb-tree-ctrl[hidden] { display: none; }
+.kb-tree-ctrl .icon { width: 14px; height: 14px; flex: 0 0 auto; }
+.kb-tree-ctrl span { overflow: hidden; text-overflow: ellipsis; }
+.kb-tree-ctrl:hover:not(:disabled) { border-color: var(--line-strong); color: var(--text); }
+.kb-tree-ctrl.is-active { border-color: var(--accent-line); background: var(--accent-soft); color: var(--text); }
+.kb-tree-ctrl:disabled { opacity: .45; cursor: default; }
+.kb-tree-ctrl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Автоподгруппы внутри системных разделов и блок «Архив». */
+.kb-subgroups { display: flex; flex-direction: column; gap: 4px; }
+.kb-subgroup { display: flex; flex-direction: column; gap: 2px; }
+.kb-subgroup-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; margin: 0; padding: 4px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--text-soft); font: 600 12px/1.3 var(--sans); text-align: left; cursor: pointer; transition: background-color .18s, color .18s; }
+.kb-subgroup-head:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); color: var(--text); }
+.kb-subgroup-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kb-subgroup-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-subgroup-icon { width: 13px; height: 13px; flex: 0 0 auto; color: var(--muted); }
+.kb-subgroup-chevron { width: 12px; height: 12px; flex: 0 0 auto; color: var(--muted); transition: transform .24s ease; }
+.kb-subgroup-head[aria-expanded="true"] .kb-subgroup-chevron { transform: rotate(90deg); }
+.kb-subgroup > .kb-fold > .kb-fold-inner > .kb-group { padding-left: 6px; }
+.kb-subgroup-archive { margin-top: 4px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.kb-subgroup-archive .kb-subgroup-head { color: var(--muted); font-weight: 500; }
+.kb-subgroup-archive .kb-node { opacity: .78; }
+.kb-subgroup-archive .kb-node:hover,
+.kb-subgroup-archive .kb-node.is-active { opacity: 1; }
 
 /* Редактор тегов в диалоге. */
 .kb-tags-editor { margin: 15px 0; }
@@ -2283,9 +2323,12 @@ body { transition: background-color .3s ease, color .3s ease; }
 
 @media (max-width: 760px) {
   .kb-node-toggle { width: 40px; }
+  .kb-tree-ctrl { min-height: 44px; }
+  .kb-subgroup-head { min-height: 44px; }
+  .kb-tag-filter { min-height: 38px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .kb-fold, .kb-category-chevron, .kb-node-toggle .icon { transition: none; }
+  .kb-fold, .kb-category-chevron, .kb-subgroup-chevron, .kb-node-toggle .icon, .kb-tree-ctrl { transition: none; }
 }
 
 /* --- Панель оглавления: сворачивание и плавающая кнопка ------------------- */

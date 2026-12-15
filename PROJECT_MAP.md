@@ -69,6 +69,7 @@
 | `templates/index.html` | единственный SPA-шаблон: все экраны (`section.view`), диалоги, спрайт иконок `#i-*` |
 | `static/drafts.js` | движок черновиков форм в `localStorage` (`window.NeftDrafts`): анонсы, база знаний, описания напитков |
 | `static/rich-editor.js` | общий rich-редактор (`window.NeftRichEditor`: Editor.js + Markdown-тулбар), рендер блоков и единые `@`-упоминания (люди, БЗ, анонсы) |
+| `static/kb-nav.js` | навигация БЗ (`window.NeftKbNav`): автогруппировка системных разделов, архив неактивных, теги раздела, «Свернуть всё» |
 | `static/app.js` | вся логика SPA (~8.5k строк): роутинг экранов, `api()`, фичи |
 | `static/app.css` | стили, включая тему Liquid Glass |
 | `static/chat.js` | логика чата |

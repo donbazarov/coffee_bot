@@ -40,6 +40,7 @@ const SHELL = [
   `/static/app.css?v=${VERSION}`,
   `/static/drafts.js?v=${VERSION}`,
   `/static/rich-editor.js?v=${VERSION}`,
+  `/static/kb-nav.js?v=${VERSION}`,
   `/static/app.js?v=${VERSION}`,
   `/static/glass-bg.js?v=${VERSION}`,
   // Синхронизация с iiko: интерфейс панели управления. Файл небольшой, и без
