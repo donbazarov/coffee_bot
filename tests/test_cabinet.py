@@ -67,7 +67,9 @@ def _seed_data() -> dict[str, Any]:
                 (role_key, title, access_level, description, is_active, sort_order)
             VALUES
                 ('barista', 'Бариста', 0, '', 1, 10),
-                ('mentor', 'Наставник', 3, '', 1, 20)
+                ('senior', 'Старший бариста', 2, '', 1, 15),
+                ('mentor', 'Наставник', 3, '', 1, 20),
+                ('admin', 'Управляющий', 4, '', 1, 30)
         """))
 
         # Активная точка + архивная точка (is_active = 0)
@@ -99,6 +101,33 @@ def _seed_data() -> dict[str, Any]:
         uid_other = int(res_other.lastrowid)
         conn.execute(text("INSERT OR IGNORE INTO user_roles (user_id, role_key) VALUES (:u, 'mentor')"), {"u": uid_other})
 
+        res_senior = conn.execute(text("""
+            INSERT INTO users (name, display_name, iiko_id, role, avatar_rev, is_active, session_epoch)
+            VALUES ('Старший', 'Старший', 3003, 'senior', 0, 1, 0)
+        """))
+        uid_senior = int(res_senior.lastrowid)
+        conn.execute(text("INSERT OR IGNORE INTO user_roles (user_id, role_key) VALUES (:u, 'senior')"), {"u": uid_senior})
+
+        res_admin = conn.execute(text("""
+            INSERT INTO users (name, display_name, iiko_id, role, avatar_rev, is_active, session_epoch)
+            VALUES ('Админ', 'Админ', 4004, 'admin', 0, 1, 0)
+        """))
+        uid_admin = int(res_admin.lastrowid)
+        conn.execute(text("INSERT OR IGNORE INTO user_roles (user_id, role_key) VALUES (:u, 'admin')"), {"u": uid_admin})
+
+        res_inactive = conn.execute(text("""
+            INSERT INTO users (name, display_name, iiko_id, role, avatar_rev, is_active, session_epoch)
+            VALUES ('Архивный', 'Архивный', 5005, 'barista', 0, 0, 0)
+        """))
+        uid_inactive = int(res_inactive.lastrowid)
+        conn.execute(text("INSERT OR IGNORE INTO user_roles (user_id, role_key) VALUES (:u, 'barista')"), {"u": uid_inactive})
+
+        res_pending = conn.execute(text("""
+            INSERT INTO users (name, display_name, iiko_id, role, avatar_rev, is_active, session_epoch)
+            VALUES ('Заявка', 'Заявка', NULL, 'guest', 0, 1, 0)
+        """))
+        uid_pending = int(res_pending.lastrowid)
+
         # Типы смен: 8ч на УЯ, ночная 8ч на УЯ (22:00-06:00), 12ч на архивной точке
         st_day = int(conn.execute(text("""
             INSERT INTO shift_types (start_time, end_time, point, name, shift_type)
@@ -126,6 +155,8 @@ def _seed_data() -> dict[str, Any]:
             (next_month_day.isoformat(), "1001", st_day, 1),
             # Чужая смена в прошлом месяце: не должна попасть к Ивану
             (prev_month_day.isoformat(), "2002", st_day, 1),
+            # Смена отключённого сотрудника в прошлом месяце
+            (prev_month_day.isoformat(), "5005", st_day, 1),
         ]
         for s_date, iiko_id, st_id, active in shifts:
             conn.execute(text("""
@@ -138,6 +169,10 @@ def _seed_data() -> dict[str, Any]:
         "uid_main": uid_main,
         "uid_no_iiko": uid_no_iiko,
         "uid_other": uid_other,
+        "uid_senior": uid_senior,
+        "uid_admin": uid_admin,
+        "uid_inactive": uid_inactive,
+        "uid_pending": uid_pending,
         "today": today,
         "prev_month": (prev_month_day.year, prev_month_day.month),
         "next_month": (next_month_day.year, next_month_day.month),
@@ -276,6 +311,132 @@ def test_modular_platform_and_overview(client: TestClient, seed: dict[str, Any])
     assert client.get("/api/cabinet/widgets/nope").status_code == 404
 
 
+def test_employee_pages_access_and_data(client: TestClient, seed: dict[str, Any]) -> None:
+    uid_main = seed["uid_main"]
+    uid_no_iiko = seed["uid_no_iiko"]
+    uid_other = seed["uid_other"]
+    uid_senior = seed["uid_senior"]
+    uid_admin = seed["uid_admin"]
+    uid_inactive = seed["uid_inactive"]
+    uid_pending = seed["uid_pending"]
+    prev_y, prev_m = seed["prev_month"]
+    today: date = seed["today"]
+
+    # 1. Без авторизации — 401
+    client.cookies.clear()
+    for path in (
+        f"/api/cabinet/employees/{uid_main}/overview",
+        f"/api/cabinet/employees/{uid_main}/hours",
+        f"/api/cabinet/employees/{uid_main}/widgets/hours",
+    ):
+        resp = client.get(path)
+        assert resp.status_code == 401, (path, resp.status_code, resp.text)
+
+    # 2. Базовые уровни 0 и 2 видят только текущий месяц с ограниченной статистикой
+    for viewer_id in (uid_no_iiko, uid_senior):
+        _auth_cookie(client, viewer_id)
+        ov = client.get(f"/api/cabinet/employees/{uid_main}/overview")
+        assert ov.status_code == 200, (viewer_id, ov.text)
+        payload = ov.json()
+        assert payload["access_scope"] == "limited", payload
+        assert payload["is_self"] is False
+        assert "workload" not in payload["user"], payload["user"]
+        assert payload["period"]["year"] == today.year and payload["period"]["month"] == today.month
+        assert len(payload["widgets"]) == 1 and payload["widgets"][0]["code"] == "hours", payload["widgets"]
+
+        hours_data = payload["widgets"][0]["data"]
+        assert hours_data["scope"] == "limited"
+        for hidden_key in ("workload", "history", "available_years", "year_totals", "all_time"):
+            assert hidden_key not in hours_data, (hidden_key, hours_data)
+        sel = hours_data["selected"]
+        for hidden_sel in ("shifts", "norm_state", "delta_opt", "pct_of_opt"):
+            assert hidden_sel not in sel, (hidden_sel, sel)
+        assert sel["total_hours"] == 16.0, sel
+        assert sel["shift_count"] == 2, sel
+        assert len(sel["by_point"]) == 1, sel["by_point"]
+
+        hr = client.get(f"/api/cabinet/employees/{uid_main}/hours")
+        assert hr.status_code == 200 and hr.json()["scope"] == "limited" and hr.json()["access_scope"] == "limited"
+
+        hw = client.get(f"/api/cabinet/employees/{uid_main}/widgets/hours")
+        assert hw.status_code == 200 and hw.json()["data"]["scope"] == "limited"
+
+        # Другие месяцы и прочие модули запрещены
+        assert client.get(f"/api/cabinet/employees/{uid_main}/overview?year={prev_y}&month={prev_m}").status_code == 403
+        assert client.get(f"/api/cabinet/employees/{uid_main}/hours?year={prev_y}&month={prev_m}").status_code == 403
+        assert client.get(f"/api/cabinet/employees/{uid_main}/widgets/hours?year={prev_y}&month={prev_m}").status_code == 403
+        assert client.get(f"/api/cabinet/employees/{uid_main}/widgets/quality").status_code == 403
+
+        # Отключённые, ожидающие и несуществующие сотрудники скрыты (404)
+        assert client.get(f"/api/cabinet/employees/{uid_inactive}/overview").status_code == 404
+        assert client.get(f"/api/cabinet/employees/{uid_pending}/overview").status_code == 404
+        assert client.get("/api/cabinet/employees/999999/overview").status_code == 404
+
+    # 3. Сотрудник уровня 0 смотрит себя через /employees/{self_id} — полный доступ
+    _auth_cookie(client, uid_main)
+    self_ov = client.get(f"/api/cabinet/employees/{uid_main}/overview?year={prev_y}&month={prev_m}")
+    assert self_ov.status_code == 200, self_ov.text
+    self_payload = self_ov.json()
+    assert self_payload["access_scope"] == "full"
+    assert self_payload["is_self"] is True
+    assert "workload" in self_payload["user"]
+    assert len(self_payload["widgets"]) > 1
+
+    own_ov = client.get(f"/api/cabinet/overview?year={prev_y}&month={prev_m}")
+    assert own_ov.status_code == 200
+    own_hours = {w["code"]: w for w in own_ov.json()["widgets"]}["hours"]["data"]
+
+    # 4. Уровни 3 и 4 видят полную статистику коллеги и все виджеты
+    seen_target_ids: list[int] = []
+    try:
+        def target_quality(_eng: Any, usr: dict[str, Any], y: int, m: int) -> dict[str, Any]:
+            seen_target_ids.append(int(usr["id"]))
+            return {"metrics": [{"label": "Оценка", "value": "5.0"}], "period": f"{y}-{m}"}
+
+        cabinet.attach_provider("quality", target_quality)
+        for viewer_id in (uid_other, uid_admin):
+            _auth_cookie(client, viewer_id)
+            ov_full = client.get(f"/api/cabinet/employees/{uid_main}/overview?year={prev_y}&month={prev_m}")
+            assert ov_full.status_code == 200, (viewer_id, ov_full.text)
+            full_payload = ov_full.json()
+            assert full_payload["access_scope"] == "full"
+            assert full_payload["is_self"] is False
+            assert full_payload["user"]["workload"] == own_ov.json()["user"]["workload"]
+            by_code = {w["code"]: w for w in full_payload["widgets"]}
+            assert by_code["hours"]["data"] == own_hours
+            assert by_code["quality"]["status"] == "ready"
+            assert set(by_code.keys()) >= {"hours", "quality", "development", "drinks", "iiko"}
+
+        assert seen_target_ids == [uid_main, uid_main], seen_target_ids
+    finally:
+        cabinet.detach_provider("quality")
+
+    # 5. Уровень 3+ может открыть отключённого сотрудника и заявку из «Команды»
+    _auth_cookie(client, uid_other)
+    inact = client.get(f"/api/cabinet/employees/{uid_inactive}/overview?year={prev_y}&month={prev_m}")
+    assert inact.status_code == 200, inact.text
+    inact_json = inact.json()
+    assert inact_json["user"]["is_active"] is False
+    assert {w["code"]: w for w in inact_json["widgets"]}["hours"]["data"]["selected"]["total_hours"] == 8.0
+
+    _auth_cookie(client, uid_admin)
+    pend = client.get(f"/api/cabinet/employees/{uid_pending}/overview")
+    assert pend.status_code == 200, pend.text
+    assert pend.json()["user"]["access_pending"] is True
+    assert pend.json()["user"]["roles"] == []
+
+    # 6. Режим предпросмотра («глазами сотрудника») снижает обзор коллеги до limited
+    client.cookies.set("preview_level", "1")
+    try:
+        prev_ov = client.get(f"/api/cabinet/employees/{uid_main}/overview")
+        assert prev_ov.status_code == 200, prev_ov.text
+        assert prev_ov.json()["access_scope"] == "limited"
+        assert "workload" not in prev_ov.json()["user"]
+        assert client.get(f"/api/cabinet/employees/{uid_main}/overview?year={prev_y}&month={prev_m}").status_code == 403
+    finally:
+        client.cookies.delete("preview_level")
+
+
 def test_html_shell(client: TestClient, seed: dict[str, Any]) -> None:
     _auth_cookie(client, seed["uid_main"])
     resp = client.get("/")
@@ -289,6 +450,12 @@ def test_html_shell(client: TestClient, seed: dict[str, Any]) -> None:
         'id="cabinet-tab-settings"',
         'id="cabinet-primary-slot"',
         'id="cabinet-modules-grid"',
+        'id="employee-view"',
+        'id="employee-back"',
+        'id="employee-hero"',
+        'id="employee-primary-slot"',
+        'id="employee-modules-grid"',
+        'employee_profile_full',
         'id="calendar-feed-panel"',
         'id="account-panel"',
         'id="workload-panel"',
@@ -305,6 +472,7 @@ def main() -> None:
         test_unauthorized(client)
         test_hours_calculations(client, seed)
         test_modular_platform_and_overview(client, seed)
+        test_employee_pages_access_and_data(client, seed)
         test_html_shell(client, seed)
     print("test_cabinet.py: ALL OK")
 

@@ -25,7 +25,7 @@ from bot.config import BotConfig
 from bot.database.models import engine, init_db
 from bot.web import access_code, access_roles, analytics, announcements, avatars, cabinet, calendar_feed, chat, drink_descriptions, gamification, iiko_sync, knowledge_base, maintenance, modules, notification_registry, notifications, page_links, push, schedule_snapshot, stories_service, tasks, telegram_login, telegram_publish, workload_service, work_points
 from bot.web.auth import COOKIE_NAME, SESSION_MAX_AGE, SESSION_RENEW_AFTER, create_session, read_session, register_or_find_telegram_user, verify_telegram_login
-from bot.web.deps import check_csrf as _check_csrf, require_csrf, require_permission, require_permission_csrf, require_user, session_user as _session_user
+from bot.web.deps import PREVIEW_COOKIE, PREVIEW_LEVEL, check_csrf as _check_csrf, require_csrf, require_permission, require_permission_csrf, require_user, session_user as _session_user
 from bot.web.calendar_service import (
     active_staff,
     app_timezone,
@@ -57,10 +57,8 @@ BASE_DIR = Path(__file__).resolve().parent
 # должностей, ни порогов — роуты объявляют право (`require_permission`), а
 # уровень сотрудника приходит из справочника `role_access_config`.
 # Предпросмотр «глазами сотрудника»: супер-пользователь рендерит страницу с
-# пониженным уровнем доступа. Хранится в cookie, чтобы гейты Jinja и
-# data-атрибуты <body> совпадали без клиентской имитации.
-PREVIEW_COOKIE = "preview_level"
-PREVIEW_LEVEL = 1
+# пониженным уровнем доступа. `PREVIEW_COOKIE` / `PREVIEW_LEVEL` импортируются
+# из `bot.web.deps`, чтобы ими пользовались и модульные роутеры (например, cabinet).
 
 # Тексты ошибок входа. Формулировки для «нет такого сотрудника» и «неверный код»
 # намеренно разные только в одном: без кода нельзя понять, существует ли запись,

@@ -16,7 +16,7 @@
   const view = document.getElementById('chat-view');
   if (!view || !window.Neft) return; // страница входа/гость — чата нет
 
-  const { api, escapeHtml, avatarMarkup, showToast, setView, kbSearchPages, kbPageLinkTitle, searchLinkTargets } = window.Neft;
+  const { api, escapeHtml, avatarMarkup, showToast, setView, openEmployeeProfile, kbSearchPages, kbPageLinkTitle, searchLinkTargets } = window.Neft;
   const ME = window.Neft.user.id;
   const MANAGER = Boolean(window.Neft.can?.('chat_moderation'));
   const PAGE = 30;
@@ -795,13 +795,13 @@
 
   function contactRow(person) {
     const name = person.display_name || person.name;
-    return `<button class="chat-item" type="button" data-peer-id="${person.id}">
-      <span class="chat-avatar">${avatarMarkup(person.id, person.avatar_rev, name)}</span>
+    return `<div class="chat-item" role="button" tabindex="0" data-peer-id="${person.id}">
+      <button class="chat-avatar chat-profile-trigger" type="button" data-open-employee="${person.id}" aria-label="Открыть страницу сотрудника ${escapeHtml(name)}" title="Открыть страницу сотрудника">${avatarMarkup(person.id, person.avatar_rev, name)}</button>
       <span class="chat-item-body">
         <span class="chat-item-top"><span class="chat-item-name">${escapeHtml(name)}</span><time class="chat-item-time">${listTime(person.last_at)}</time></span>
         <span class="chat-item-preview">${escapeHtml(person.last_text || 'Нет сообщений')}</span>
       </span>
-    </button>`;
+    </div>`;
   }
 
   function roomRow(room) {
@@ -929,7 +929,12 @@
 
     const person = state.channel === 'dm' ? state.people.get(Number(state.peerId)) : null;
     const room = state.channel === 'room' ? roomById(state.roomId) : null;
-    el.title.textContent = person ? (person.display_name || person.name) : (room ? room.name : 'Чат');
+    if (state.channel === 'dm' && person) {
+      const peerName = person.display_name || person.name;
+      el.title.innerHTML = `<button type="button" class="chat-thread-peer" data-open-employee="${person.id}" aria-label="Открыть страницу сотрудника ${escapeHtml(peerName)}"><span class="chat-avatar chat-thread-avatar">${avatarMarkup(person.id, person.avatar_rev, peerName)}</span><span class="chat-thread-peer-name">${escapeHtml(peerName)}</span></button>`;
+    } else {
+      el.title.textContent = person ? (person.display_name || person.name) : (room ? room.name : 'Чат');
+    }
     el.rename.hidden = !(state.channel === 'room' && MANAGER);
     highlightListItem();
     await loadMessages();
@@ -983,17 +988,19 @@
 
   function messageHtml(message) {
     const mine = Number(message.sender_id) === ME;
+    const senderId = Number(message.sender_id);
+    const senderName = personName(senderId);
     const image = message.image_url
       ? `<img class="chat-image" src="${escapeHtml(message.image_url)}" alt="Изображение" loading="lazy">`
       : '';
     const text = message.text ? `<p class="chat-text">${linkify(message.text)}</p>` : '';
     const poll = pollBlock(message);
     const author = !mine && state.channel === 'room'
-      ? `<span class="chat-author">${escapeHtml(personName(message.sender_id))}</span>`
+      ? `<button class="chat-author chat-profile-trigger" type="button" data-open-employee="${senderId}">${escapeHtml(senderName)}</button>`
       : '';
     const mark = message.edited_at ? ' · изменено' : '';
     return `<article class="chat-msg${mine ? ' is-mine' : ''}" data-id="${message.id}" data-own="${mine ? '1' : '0'}">
-      ${mine ? '' : `<span class="chat-avatar">${avatarMarkup(message.sender_id, personAvatarRev(message.sender_id), personName(message.sender_id))}</span>`}
+      ${mine ? '' : `<button class="chat-avatar chat-profile-trigger" type="button" data-open-employee="${senderId}" aria-label="Открыть страницу сотрудника ${escapeHtml(senderName)}">${avatarMarkup(senderId, personAvatarRev(senderId), senderName)}</button>`}
       <div class="chat-bubble">
         ${author}${image}${poll}${text}
         <time class="chat-time">${formatTime(message.created_at)}${mark}</time>
@@ -1558,10 +1565,35 @@
       openList(item.dataset.chatOpen);
     }));
     el.list.addEventListener('click', (event) => {
+      const employeeTrigger = event.target.closest('[data-open-employee]');
+      if (employeeTrigger) {
+        event.stopPropagation();
+        openEmployeeProfile?.(Number(employeeTrigger.dataset.openEmployee), { from: 'chat' });
+        return;
+      }
       const item = event.target.closest('.chat-item');
       if (!item) return;
       if (item.dataset.roomId) openThread({ roomId: Number(item.dataset.roomId) });
       else if (item.dataset.peerId) openThread({ peerId: Number(item.dataset.peerId) });
+    });
+    el.list.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (event.target.closest('[data-open-employee]')) return;
+      const item = event.target.closest('.chat-item[role="button"]');
+      if (!item) return;
+      event.preventDefault();
+      if (item.dataset.peerId) openThread({ peerId: Number(item.dataset.peerId) });
+    });
+    el.title?.addEventListener('click', (event) => {
+      const employeeTrigger = event.target.closest('[data-open-employee]');
+      if (!employeeTrigger) return;
+      openEmployeeProfile?.(Number(employeeTrigger.dataset.openEmployee), { from: 'chat' });
+    });
+    el.log.addEventListener('click', (event) => {
+      const employeeTrigger = event.target.closest('[data-open-employee]');
+      if (!employeeTrigger) return;
+      if (state.longPress || Date.now() - state.menuOpenedAt < 600) return;
+      openEmployeeProfile?.(Number(employeeTrigger.dataset.openEmployee), { from: 'chat' });
     });
     el.back.addEventListener('click', back);
     el.rename.addEventListener('click', () => {

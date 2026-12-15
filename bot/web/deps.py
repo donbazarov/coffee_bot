@@ -23,6 +23,16 @@ from bot.database.models import engine
 from bot.web import access_roles
 from bot.web.auth import COOKIE_NAME, read_session
 
+PREVIEW_COOKIE = "preview_level"
+PREVIEW_LEVEL = 1
+
+
+def effective_allows(request: Request, user: dict[str, Any], permission: str) -> bool:
+    """Проверяет право с учётом режима предпросмотра («глазами сотрудника»)."""
+    if access_roles.allows(user, "admin") and request.cookies.get(PREVIEW_COOKIE) == str(PREVIEW_LEVEL):
+        return PREVIEW_LEVEL >= access_roles.min_level(permission)
+    return access_roles.allows(user, permission)
+
 
 def session_user(request: Request) -> tuple[dict[str, Any] | None, str | None]:
     """Возвращает (пользователь, CSRF-токен) по cookie сессии, иначе (None, None).

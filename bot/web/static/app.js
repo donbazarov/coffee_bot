@@ -1292,7 +1292,7 @@ function renderUsers(users) {
           : '';
     return `
     <article class="user-row ${user.is_active ? '' : 'is-inactive'} ${user.access_pending ? 'is-pending' : ''}" data-user-id="${user.id}">
-      <div class="user-person"><span class="user-avatar">${avatarMarkup(user.id, user.avatar_rev, shown)}</span><strong title="${escapeHtml(shown)}">${escapeHtml(shown)}</strong></div>
+      <button type="button" class="user-person employee-link" data-open-employee="${user.id}" data-employee-from="team" aria-label="Открыть страницу сотрудника ${escapeHtml(shown)}"><span class="user-avatar">${avatarMarkup(user.id, user.avatar_rev, shown)}</span><strong title="${escapeHtml(shown)}">${escapeHtml(shown)}</strong></button>
       <span class="user-detail user-iiko">${user.iiko_id ? `Iiko ${escapeHtml(user.iiko_id)}` : 'Iiko не указан'}</span>
       <span class="user-detail user-telegram">${user.telegram_username ? `@${escapeHtml(user.telegram_username)}` : 'Telegram не привязан'}</span>
       <span class="user-detail user-role">${roleTitleHtml}<small class="user-role-level">${escapeHtml(levelBadge)}</small></span>
@@ -1609,7 +1609,7 @@ function renderWorkloadTeam(employees) {
     + '<span class="workload-cell">опт</span><span class="workload-cell">макс</span></div>';
   const rows = employees.map((employee) => `
     <div class="workload-row" data-user-id="${employee.id}">
-      <span class="workload-person"><span class="user-avatar">${avatarMarkup(employee.id, employee.avatar_rev, employee.name)}</span><strong title="${escapeHtml(employee.name)}">${escapeHtml(employee.name)}</strong><small>${escapeHtml(employee.role_name || '')}</small></span>
+      <span class="workload-person"><button type="button" class="workload-person-link employee-link" data-open-employee="${employee.id}" data-employee-from="team" aria-label="Открыть страницу сотрудника ${escapeHtml(employee.name)}"><span class="user-avatar">${avatarMarkup(employee.id, employee.avatar_rev, employee.name)}</span><strong title="${escapeHtml(employee.name)}">${escapeHtml(employee.name)}</strong></button><small>${escapeHtml(employee.role_name || '')}</small></span>
       <span class="workload-cell is-fact" title="Проставлено в графике">${workloadHours(employee.fact_hours)}</span>
       <span class="workload-cell" title="Минимум часов в месяц">${employee.min_hours}</span>
       <span class="workload-cell" title="Оптимум часов в месяц">${employee.opt_hours}</span>
@@ -2642,7 +2642,7 @@ function renderCalendar(data) {
       const pendingClass = pending !== undefined ? 'is-pending' : '';
       return `<td class="matrix-cell-wrap ${cellDate === today ? 'is-today' : ''}"><button type="button" class="matrix-cell ${shift ? 'has-shift' : 'is-empty'} ${pointClass} ${pendingClass}"${shift ? pointColorStyle(shift.point) : ''} ${editMode ? rowData : ''} data-cell-date="${cellDate}" data-employee-id="${employee.id}" data-shift-id="${shift?.id || ''}" aria-label="${escapeHtml(employee.name)}, ${day} ${monthNames[data.month - 1]}${shift ? `, ${shift.start}–${shift.end}, ${pointLabel(shift.point)}` : ', выходной'}">${shiftContents}</button></td>`;
     }).join('');
-    return `<tr><th class="matrix-employee sticky-column"><span class="matrix-avatar">${avatarMarkup(employee.id, employee.avatar_rev, employee.name)}</span><span class="matrix-employee-name" title="${escapeHtml(employee.name)}">${escapeHtml(employee.name)}</span></th>${cells}</tr>`;
+    return `<tr><th class="matrix-employee sticky-column"><button type="button" class="matrix-employee-btn employee-link" data-open-employee="${employee.id}" data-employee-from="calendar" aria-label="Открыть страницу сотрудника ${escapeHtml(employee.name)}"><span class="matrix-avatar">${avatarMarkup(employee.id, employee.avatar_rev, employee.name)}</span><span class="matrix-employee-name" title="${escapeHtml(employee.name)}">${escapeHtml(employee.name)}</span></button></th>${cells}</tr>`;
   }).join('');
   grid.innerHTML = `<thead><tr><th class="matrix-name-header sticky-column">БАРИСТА</th>${dayHeaders}</tr></thead><tbody>${bodyRows || `<tr><td class="matrix-no-employees" colspan="${data.days_in_month + 1}">Нет активных сотрудников с iiko ID</td></tr>`}</tbody>`;
   document.querySelector('#matrix-summary')?.replaceChildren(document.createTextNode(`${employees.length} сотрудников · ${data.days_in_month} дней`));
@@ -2836,6 +2836,29 @@ function animateNumber(node, value, decimals = 0) {
   window.requestAnimationFrame(step);
 }
 
+function activeViewName() {
+  const active = document.querySelector('.view.is-visible');
+  return active?.id ? active.id.replace(/-view$/, '') : 'overview';
+}
+
+function openEmployeeProfile(userId, options = {}) {
+  const targetId = Number(userId);
+  if (!Number.isFinite(targetId) || targetId <= 0) return;
+  const currentUserId = Number(document.body.dataset.userId || 0);
+  if (targetId === currentUserId) {
+    setView('profile');
+    window.NeftCabinet?.open('summary', {
+      year: options.year,
+      month: options.month,
+    });
+    return;
+  }
+  const detected = activeViewName();
+  const from = options.from || (detected && detected !== 'employee' ? detected : 'overview');
+  setView('employee');
+  window.NeftEmployee?.open(targetId, { ...options, from });
+}
+
 function setView(name) {
   const targetModule = Object.values(modulesState).find((module) => module.view === name);
   if (targetModule && !targetModule.enabled) name = 'profile';
@@ -2847,7 +2870,10 @@ function setView(name) {
     // прокрутки у него нет, поэтому и scrollTo(0, 0) больше не нужен.
     document.documentElement.classList.toggle('is-chat-open', isChat);
     // Ушли из чата — снимаем и «клавиатурный» режим дока (ставит chat.js).
-    if (!isChat) document.documentElement.classList.remove('is-keyboard-open');
+    if (!isChat) {
+      document.documentElement.classList.remove('is-keyboard-open');
+      if (document.activeElement?.id === 'chat-input') document.activeElement.blur();
+    }
     document.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.view === name));
     // Нижний док: пункты чата подсвечивает сам chat.js, при уходе с чата гасим их.
     if (name !== 'chat') document.querySelectorAll('[data-chat-open]').forEach((button) => button.classList.remove('is-active'));
@@ -2873,9 +2899,10 @@ function setView(name) {
         name === 'drinks' ? 'Описание напитков' :
         name === 'chat' ? 'Чат' :
         name === 'profile' ? 'Личный кабинет' :
+        name === 'employee' ? 'Страница сотрудника' :
         'Обзор';
     }
-    document.body.classList.toggle('settings-active', name === 'profile' || name === 'control');
+    document.body.classList.toggle('settings-active', name === 'profile' || name === 'control' || name === 'employee');
     // Прогресс мог измениться, пока сотрудник был в другом разделе.
     if (name === 'development') loadDevelopment();
     // Контроль качества: список сессий у всех, аналитика — только у менеджеров.
@@ -4598,6 +4625,9 @@ function applyDeepLink(url) {
     const task = params.get('task');
     const view = params.get('view');
     const tab = params.get('tab') || '';
+    const employee = params.get('user') || params.get('employee');
+    const yearParam = params.get('year');
+    const monthParam = params.get('month');
     const share = params.get('share');
     const shareError = params.get('share_error');
     // chat.js грузится после app.js, поэтому запоминаем разобранную ссылку для него
@@ -4606,6 +4636,9 @@ function applyDeepLink(url) {
       window.Neft.deepLink = {
         view: view || '',
         tab,
+        employeeId: employee && Number(employee) > 0 ? Number(employee) : null,
+        year: yearParam && Number(yearParam) > 0 ? Number(yearParam) : null,
+        month: monthParam && Number(monthParam) > 0 ? Number(monthParam) : null,
         announcement: announcement ? Number(announcement) : null,
         peer: params.get('peer') || '',
         room: params.get('room') || '',
@@ -4616,7 +4649,13 @@ function applyDeepLink(url) {
     if (announcement) openAnnouncementCard(Number(announcement));
     else if (task) openTaskFromLink(Number(task));
     else if (page) openKbPageFromLink(Number(page));
-    else if (view) {
+    else if (view === 'employee' && employee && Number(employee) > 0) {
+      openEmployeeProfile(Number(employee), {
+        from: 'overview',
+        year: yearParam ? Number(yearParam) : null,
+        month: monthParam ? Number(monthParam) : null,
+      });
+    } else if (view) {
       setView(view);
       if (view === 'profile' && tab) window.NeftCabinet?.open(tab);
     }
@@ -10658,6 +10697,11 @@ function setupDashboard() {
   });
 
   document.querySelector('#user-list')?.addEventListener('click', async (event) => {
+    const employeeTrigger = event.target.closest('[data-open-employee]');
+    if (employeeTrigger) {
+      openEmployeeProfile(Number(employeeTrigger.dataset.openEmployee), { from: 'team' });
+      return;
+    }
     const rotateButton = event.target.closest('[data-rotate-code]');
     if (rotateButton) {
       const row = rotateButton.closest('[data-user-id]');
@@ -10681,6 +10725,18 @@ function setupDashboard() {
       await api(`/api/users/${row.dataset.userId}`, { method: 'PATCH', body: JSON.stringify({ is_active: button.dataset.active !== 'true' }) });
       await loadUsers(); showToast('Статус доступа обновлён');
     } catch (error) { showToast(error.message); }
+  });
+
+  document.querySelector('#workload-team-list')?.addEventListener('click', (event) => {
+    const employeeTrigger = event.target.closest('[data-open-employee]');
+    if (!employeeTrigger) return;
+    const year = Number(document.querySelector('#workload-year')?.value);
+    const month = Number(document.querySelector('#workload-month')?.value);
+    openEmployeeProfile(Number(employeeTrigger.dataset.openEmployee), {
+      from: 'team',
+      year: Number.isFinite(year) && year > 0 ? year : undefined,
+      month: Number.isFinite(month) && month >= 1 && month <= 12 ? month : undefined,
+    });
   });
 
   calendarCursor = new Date();
@@ -10798,6 +10854,16 @@ function setupDashboard() {
     if (event.key === 'Escape' && shiftDrag) finishShiftDrag(false);
   });
   matrix?.addEventListener('click', (event) => {
+    const employeeTrigger = event.target.closest('[data-open-employee]');
+    if (employeeTrigger) {
+      if (suppressCellClick) return;
+      openEmployeeProfile(Number(employeeTrigger.dataset.openEmployee), {
+        from: 'calendar',
+        year: calendarState?.year,
+        month: calendarState?.month,
+      });
+      return;
+    }
     if (!editMode || suppressCellClick) return;
     const status = document.querySelector('#matrix-status');
     const cell = event.target.closest('[data-cell-date]');
@@ -10999,6 +11065,7 @@ window.Neft = {
   escapeHtml,
   avatarMarkup,
   setView,
+  openEmployeeProfile,
   closeDrawer,
   openMediaViewer,
   // Права текущего пользователя: `can('право')` — тот же контракт, что в app.js

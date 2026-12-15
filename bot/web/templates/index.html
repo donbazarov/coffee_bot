@@ -729,6 +729,50 @@
         </div>
       </section>
 
+      <section class="view" id="employee-view" hidden>
+        <div class="employee-topbar">
+          <button type="button" class="button button-quiet employee-back-btn" id="employee-back"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg><span id="employee-back-label">Назад</span></button>
+          <button type="button" class="button button-quiet employee-chat-btn" id="employee-chat-btn" hidden><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg> Написать в чат</button>
+        </div>
+
+        <section class="panel cabinet-hero" id="employee-hero">
+          <div class="cabinet-hero-profile">
+            <span class="account-avatar cabinet-hero-avatar" id="employee-hero-avatar"></span>
+            <div class="cabinet-hero-copy">
+              <p class="eyebrow">СТРАНИЦА СОТРУДНИКА</p>
+              <h2 id="employee-hero-name">—</h2>
+              <p class="cabinet-hero-role" id="employee-hero-role"></p>
+              <div class="cabinet-hero-meta" id="employee-hero-meta"></div>
+            </div>
+          </div>
+          <div class="cabinet-period-bar" id="employee-period-bar" role="group" aria-label="Выбор месяца" hidden>
+            <button type="button" class="icon-button" id="employee-month-prev" aria-label="Предыдущий месяц" title="Предыдущий месяц"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
+            <label class="cabinet-period-field">
+              <span>Месяц</span>
+              <select id="employee-month-select" aria-label="Месяц"></select>
+            </label>
+            <label class="cabinet-period-field">
+              <span>Год</span>
+              <select id="employee-year-select" aria-label="Год"></select>
+            </label>
+            <button type="button" class="icon-button" id="employee-month-next" aria-label="Следующий месяц" title="Следующий месяц"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
+            <button type="button" class="button button-quiet" id="employee-month-today" hidden>Этот месяц</button>
+          </div>
+        </section>
+
+        <div class="cabinet-primary-slot" id="employee-primary-slot">
+          <section class="panel cabinet-hours-panel"><p class="empty-state">Загрузка…</p></section>
+        </div>
+
+        <section class="cabinet-modules-section" id="employee-modules-section" aria-label="Модули сотрудника" hidden>
+          <div class="section-heading cabinet-modules-heading">
+            <div><p class="eyebrow">МОДУЛИ СОТРУДНИКА</p><h3>Связки с разделами</h3></div>
+            <span class="panel-index" id="employee-modules-count">—</span>
+          </div>
+          <div class="cabinet-modules-grid" id="employee-modules-grid"></div>
+        </section>
+      </section>
+
       {% if 'admin' in allowed %}
       <section class="view" id="control-view" hidden>
         <div class="control-layout">

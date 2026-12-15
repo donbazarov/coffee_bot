@@ -72,6 +72,7 @@ PERMISSIONS: dict[str, int] = {
     "chat_moderation": 3,
     "achievements": 3,
     "stories": 3,
+    "employee_profile_full": 3,
     "admin": 4,
 }
 
@@ -88,6 +89,7 @@ PERMISSION_TITLES: dict[str, str] = {
     "chat_moderation": "Модерация чата и тем",
     "achievements": "Награды: управление",
     "stories": "Истории гостей: модерация",
+    "employee_profile_full": "Страницы сотрудников: полная статистика",
     "admin": "Панель управления, сотрудники и должности",
 }
 
