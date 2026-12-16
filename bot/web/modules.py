@@ -64,7 +64,7 @@ MODULES: tuple[dict[str, Any], ...] = (
     {"code": "iiko_sync", "title": "Синхронизация iiko", "icon": "i-refresh", "view": "",
      "permission": "admin", "settable": True, "default_enabled": False},
     {"code": "team", "title": "Команда", "icon": "i-team", "view": "team",
-     "permission": "admin", "settable": True},
+     "permission": "team_access", "settable": True},
     {"code": "analytics", "title": "Аналитика", "icon": "i-chart", "view": "analytics",
      "permission": "analytics", "settable": True},
     {"code": "control", "title": "Панель управления", "icon": "i-settings", "view": "control",

@@ -20,6 +20,9 @@ SESSION_MAX_AGE = 60 * 60 * 24 * 180
 SESSION_RENEW_AFTER = SESSION_MAX_AGE // 2
 LOGIN_MAX_AGE = 60 * 5
 CALENDAR_TOKEN_MAX_AGE = 60 * 60 * 24 * 365 * 5
+PENDING_REG_COOKIE = "coffee_reg_pending"
+SETUP_TOKEN_MAX_AGE = 60 * 15
+PENDING_COOKIE_MAX_AGE = 60 * 60 * 24 * 14
 
 
 def _bot_token() -> str | None:
@@ -281,3 +284,66 @@ def _feed_reset_ok(user_id: int, reset_ts: int) -> bool:
     except (TypeError, ValueError):
         return True
     return reset_ts >= db_reset
+
+
+# --- Токены первичной настройки PIN и cookie ожидания заявки --------------- #
+
+
+def create_setup_token(user_id: int, epoch: int = 0) -> str:
+    """Короткоживущий HMAC-токен (15 мин) для первичной установки PIN после активации."""
+    key = _session_key()
+    if key is None:
+        raise RuntimeError("Не задан WEB_SESSION_SECRET — нечем подписывать токен")
+    payload = f"{int(user_id)}.{int(time.time()) + SETUP_TOKEN_MAX_AGE}.{int(epoch)}.{os.urandom(12).hex()}"
+    encoded = base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
+    signature = hmac.new(key, f"pin_setup:{encoded}".encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{encoded}.{signature}"
+
+
+def read_setup_token(token: str | None) -> tuple[int, int] | None:
+    """Разбирает токен установки PIN и возвращает `(user_id, epoch)` или None."""
+    key = _session_key()
+    if not token or key is None:
+        return None
+    try:
+        encoded, supplied_signature = str(token).rsplit(".", 1)
+        expected_signature = hmac.new(key, f"pin_setup:{encoded}".encode("ascii"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected_signature, supplied_signature):
+            return None
+        padded = encoded + "=" * (-len(encoded) % 4)
+        user_id, expires_at, epoch, _ = base64.urlsafe_b64decode(padded).decode("utf-8").split(".", 3)
+        if int(expires_at) < int(time.time()):
+            return None
+        return int(user_id), int(epoch)
+    except (ValueError, TypeError, UnicodeDecodeError):
+        return None
+
+
+def create_pending_cookie(user_id: int) -> str:
+    """Подписанная cookie ожидания рассмотрения заявки (14 дней)."""
+    key = _session_key()
+    if key is None:
+        raise RuntimeError("Не задан WEB_SESSION_SECRET — нечем подписывать cookie")
+    payload = f"{int(user_id)}.{int(time.time()) + PENDING_COOKIE_MAX_AGE}.{os.urandom(12).hex()}"
+    encoded = base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
+    signature = hmac.new(key, f"pending_reg:{encoded}".encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{encoded}.{signature}"
+
+
+def read_pending_cookie(cookie_value: str | None) -> int | None:
+    """Читает cookie ожидания заявки и возвращает `user_id` или None."""
+    key = _session_key()
+    if not cookie_value or key is None:
+        return None
+    try:
+        encoded, supplied_signature = str(cookie_value).rsplit(".", 1)
+        expected_signature = hmac.new(key, f"pending_reg:{encoded}".encode("ascii"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected_signature, supplied_signature):
+            return None
+        padded = encoded + "=" * (-len(encoded) % 4)
+        user_id, expires_at, _ = base64.urlsafe_b64decode(padded).decode("utf-8").split(".", 2)
+        if int(expires_at) < int(time.time()):
+            return None
+        return int(user_id)
+    except (ValueError, TypeError, UnicodeDecodeError):
+        return None

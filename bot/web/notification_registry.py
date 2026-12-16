@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from bot.web import access_roles
@@ -37,6 +38,7 @@ NOTIFICATION_MODULES: tuple[dict[str, str], ...] = (
     {"code": "announcements", "title": "Анонсы", "icon": "i-bell", "view": "announcements"},
     {"code": "drinks", "title": "Описание напитков", "icon": "i-latte", "view": "drinks"},
     {"code": "chat", "title": "Чат", "icon": "i-chat", "view": "chat"},
+    {"code": "team", "title": "Команда", "icon": "i-team", "view": "team"},
 )
 
 # Пустой список = «все активные должности»: состав читается из справочника
@@ -100,6 +102,11 @@ NOTIFICATION_EVENTS: tuple[dict[str, Any], ...] = (
         "hint": "Вас упомянули в общем чате",
         "roles": ALL_ROLES, "in_app": True, "push": True,
     },
+    {
+        "code": "registration_request", "module": "team", "label": "Заявка на регистрацию",
+        "hint": "Новый сотрудник отправил заявку на доступ к сайту",
+        "roles": ALL_ROLES, "permission": "team_access", "in_app": True, "push": True,
+    },
 )
 
 _BY_CODE: dict[str, dict[str, Any]] = {event["code"]: event for event in NOTIFICATION_EVENTS}
@@ -155,17 +162,24 @@ def roles_for(code: str) -> tuple[str, ...]:
     return access_roles.staff_roles()
 
 
-def settings_schema() -> list[dict[str, Any]]:
+def settings_schema(user: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
     """События, сгруппированные по модулям, — для личного кабинета.
 
     Модули без событий не отдаём: пустая группа в настройках только мешает.
+    События с полем `permission` показываются только при наличии соответствующего права.
     """
     grouped: list[dict[str, Any]] = []
     for module in NOTIFICATION_MODULES:
         events = [
             {"code": event["code"], "label": event["label"], "hint": event["hint"],
              "in_app": bool(event["in_app"]), "push": bool(event["push"])}
-            for event in NOTIFICATION_EVENTS if event["module"] == module["code"]
+            for event in NOTIFICATION_EVENTS
+            if event["module"] == module["code"]
+            and (
+                not event.get("permission")
+                or user is None
+                or access_roles.allows(user, str(event["permission"]))
+            )
         ]
         if events:
             grouped.append({**module, "events": events})

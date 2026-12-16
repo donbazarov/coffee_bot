@@ -50,7 +50,7 @@ ACCESS_LEVELS: tuple[dict[str, Any], ...] = (
     {"level": 2, "title": "Смена и порядок",
      "summary": "Ведёт смену: ставит задачи и анонсы, следит за порядком и чистотой."},
     {"level": 3, "title": "Полный контроль",
-     "summary": "Отвечает за стандарты: аналитика, база знаний, расписания, напитки, чат."},
+     "summary": "Отвечает за стандарты: аналитика, база знаний, расписания, напитки, чат, заявки и команда."},
     {"level": 4, "title": "Супер-пользователь",
      "summary": "Управляет сайтом: модули, должности, сотрудники, бренд, точки, нормо-часы."},
 )
@@ -73,6 +73,7 @@ PERMISSIONS: dict[str, int] = {
     "achievements": 3,
     "stories": 3,
     "employee_profile_full": 3,
+    "team_access": 3,
     "admin": 4,
 }
 
@@ -90,6 +91,7 @@ PERMISSION_TITLES: dict[str, str] = {
     "achievements": "Награды: управление",
     "stories": "Истории гостей: модерация",
     "employee_profile_full": "Страницы сотрудников: полная статистика",
+    "team_access": "Команда: заявки, сотрудники и сброс кодов (уровни 0–3)",
     "admin": "Панель управления, сотрудники и должности",
 }
 
@@ -764,3 +766,21 @@ def delete_role(engine: Engine, role_key: str) -> dict[str, Any]:
                            {"role_key": role_key})
     refresh(engine)
     return {"role_key": role_key}
+
+
+def user_ids_with_permission(engine: Engine, permission: str) -> list[int]:
+    """ID активных сотрудников, у которых хотя бы одна активная должность даёт `permission`."""
+    threshold = min_level(permission)
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT DISTINCT u.id
+            FROM users u
+            JOIN user_roles ur ON ur.user_id = u.id
+            JOIN role_access_config r ON r.role_key = ur.role_key
+            WHERE u.is_active = 1
+              AND u.role != :pending
+              AND r.is_active = 1
+              AND r.access_level >= :threshold
+            ORDER BY u.id
+        """), {"pending": PENDING_ROLE, "threshold": threshold}).scalars().all()
+    return [int(value) for value in rows]

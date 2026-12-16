@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from bot.config import BotConfig
 from bot.database.models import engine, init_db
-from bot.web import access_code, access_roles, analytics, announcements, avatars, cabinet, calendar_feed, chat, drink_descriptions, gamification, iiko_sync, knowledge_base, maintenance, modules, notification_registry, notifications, page_links, push, schedule_snapshot, stories_service, tasks, telegram_login, telegram_publish, workload_service, work_points
+from bot.web import access_code, access_roles, analytics, announcements, auth_flow, avatars, cabinet, calendar_feed, chat, drink_descriptions, gamification, iiko_sync, knowledge_base, maintenance, modules, notification_registry, notifications, page_links, push, schedule_snapshot, stories_service, tasks, telegram_login, telegram_publish, webauthn, workload_service, work_points
 from bot.web.auth import COOKIE_NAME, SESSION_MAX_AGE, SESSION_RENEW_AFTER, create_session, read_session, register_or_find_telegram_user, verify_telegram_login
 from bot.web.deps import PREVIEW_COOKIE, PREVIEW_LEVEL, check_csrf as _check_csrf, require_csrf, require_permission, require_permission_csrf, require_user, session_user as _session_user
 from bot.web.calendar_service import (
@@ -64,12 +64,13 @@ BASE_DIR = Path(__file__).resolve().parent
 # намеренно разные только в одном: без кода нельзя понять, существует ли запись,
 # но подсказка «уточните у наставника» нужна в любом случае.
 LOGIN_ERRORS = {
-    "empty": "Введите Iiko ID и код доступа.",
-    "unknown": "Не нашли такой Iiko ID или username — уточните у наставника.",
+    "empty": "Введите логин и код доступа.",
+    "unknown": "Не нашли такой аккаунт — проверьте данные или подайте заявку.",
     "code": "Неверный код доступа.",
-    "locked": "Слишком много попыток. Попробуйте позже или попросите наставника обновить код.",
-    "inactive": "Доступ к аккаунту отключён. Обратитесь к наставнику.",
-    "nocode": "Для вашего аккаунта код ещё не выдан. Обратитесь к наставнику.",
+    "locked": "Слишком много попыток. Попробуйте позже или попросите сбросить код.",
+    "inactive": "Доступ к аккаунту отключён. Обратитесь к руководителю.",
+    "pending": "Ваша заявка ещё на рассмотрении.",
+    "nocode": "Задайте личный код доступа через форму входа.",
 }
 ACCENT_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 MAX_AVATAR_BYTES = 4 * 1024 * 1024
@@ -128,6 +129,8 @@ app.include_router(iiko_sync.router)
 # Личный кабинет (bot/web/cabinet.py): история часов по месяцам и реестр
 # модульных виджетов.
 app.include_router(cabinet.router)
+# Саморегистрация, личные PIN-коды и биометрия (bot/web/auth_flow.py).
+app.include_router(auth_flow.router)
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 ICONS_DIR = BASE_DIR / "static" / "icons"
 
@@ -140,7 +143,7 @@ def _static_version() -> str:
     """
     digest = hashlib.sha1()
     for name in (
-        "fonts.css", "theme-boot.js", "app.css", "drafts.js", "rich-editor.js", "kb-nav.js", "app.js", "pwa-install.js",
+        "fonts.css", "theme-boot.js", "app.css", "auth.js", "drafts.js", "rich-editor.js", "kb-nav.js", "app.js", "pwa-install.js",
         "chat.js", "touch.js", "sw.js", "login-wait.js", "iiko.js", "analytics.js", "cabinet.js",
         "stories/app.js", "stories/styles.css",
         # 3D-модель медали и вендорный бандл model-viewer: имена файлов не
@@ -231,11 +234,11 @@ def migrate_database():
     # Редактируемые настройки модулей (бывшие константы) — в кэш из web_app_settings.
     modules.initialize_settings(engine)
     # Должности и уровни допуска: справочник нужен раньше остальных сервисов —
-    # по нему строится состав сотрудников (`access_code.ensure_active_codes`),
-    # списки адресатов уведомлений и задачи ТО.
+    # по нему строится состав сотрудников, списки адресатов уведомлений и задачи ТО.
     access_roles.initialize_schema(engine)
     workload_service.initialize_schema(engine)
     access_code.initialize_access_schema(engine)
+    webauthn.initialize_schema(engine)
     announcements.initialize_schema(engine)
     # Канбан-доска задач: таблицы категорий и задач, авто-архив выполненных
     # и уборка мягко удалённых, которые дольше срока лежат в архиве.
@@ -269,9 +272,6 @@ def migrate_database():
     backfilled_xp = _backfill_base_xp()
     if backfilled_xp:
         logger.info("Геймификация: базовый опыт выдан (%s XP)", backfilled_xp)
-    # Коды активным сотрудникам выдаются сразу: раскатка входа по коду не требует
-    # ручной работы наставника по каждому человеку.
-    access_code.ensure_active_codes(engine)
     telegram_login.initialize_login_schema(engine)
     # Раз в месяц (т.е. при ближайшем рестарте после рубежа) чистим старые снимки.
     schedule_snapshot.prune_snapshots(engine)
@@ -359,7 +359,7 @@ async def update_module_settings(code: str, request: Request,
 # шкала уровней и таблица прав (`bot/web/access_roles.py`).
 
 @app.get("/api/roles")
-def list_roles(_: dict[str, Any] = Depends(require_permission("admin"))) -> dict[str, Any]:
+def list_roles(_: dict[str, Any] = Depends(require_permission("team_access"))) -> dict[str, Any]:
     """Справочник должностей, шкала уровней и таблица прав для панели."""
     return access_roles.view(engine)
 
@@ -455,12 +455,6 @@ def reset_avatar(user: dict[str, Any] = Depends(require_csrf)):
     with engine.begin() as connection:
         connection.execute(text("UPDATE users SET avatar_rev = 0 WHERE id = :id"), {"id": user["id"]})
     return {"ok": True}
-
-
-@app.post("/api/profile/code")
-def rotate_own_code(user: dict[str, Any] = Depends(require_csrf)) -> dict[str, Any]:
-    """Сотрудник меняет свой код. Устройства не выкидываем — это его же техника."""
-    return {"ok": True, "code": access_code.set_access_code(engine, user["id"])}
 
 
 @app.post("/api/session/logout-all")
@@ -661,10 +655,17 @@ async def login(request: Request):
         access_code.record_attempt(engine, int(user["id"]), known_login, client_ip, False, "locked")
         return deny("locked")
 
-    if not access_code.is_staff(user) or not user.get("access_code"):
-        reason = "nocode" if access_code.is_staff(user) else "inactive"
-        access_code.record_attempt(engine, int(user["id"]), known_login, client_ip, False, reason)
-        return deny(reason)
+    if user["role"] == access_roles.PENDING_ROLE:
+        access_code.record_attempt(engine, int(user["id"]), known_login, client_ip, False, "pending")
+        return deny("pending")
+
+    if not access_code.is_staff(user):
+        access_code.record_attempt(engine, int(user["id"]), known_login, client_ip, False, "inactive")
+        return deny("inactive")
+
+    if not access_code.has_access_code(user):
+        access_code.record_attempt(engine, int(user["id"]), known_login, client_ip, False, "nocode")
+        return deny("nocode")
 
     if not access_code.code_matches(user, raw_code):
         access_code.register_failure(engine, user)
@@ -1209,7 +1210,7 @@ async def mark_notifications_read(request: Request,
 @app.get("/api/notifications/settings")
 def notification_settings(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
     """События по модулям с текущими тумблерами — секция личного кабинета."""
-    return {"modules": notifications.settings_view(engine, int(user["id"]))}
+    return {"modules": notifications.settings_view(engine, int(user["id"]), user=user)}
 
 
 @app.patch("/api/notifications/settings")
@@ -1232,7 +1233,7 @@ async def update_notification_settings(request: Request,
     if not isinstance(events, dict):
         raise HTTPException(status_code=422, detail="events должен быть объектом")
     notifications.set_settings(engine, int(user["id"]), events)
-    return {"ok": True, "modules": notifications.settings_view(engine, int(user["id"]))}
+    return {"ok": True, "modules": notifications.settings_view(engine, int(user["id"]), user=user)}
 
 
 @app.post("/api/notifications/settings")
@@ -1249,7 +1250,7 @@ async def save_notification_settings(request: Request,
         if not isinstance(events, list):
             raise HTTPException(status_code=422, detail="events должен быть списком")
         notifications.set_settings(engine, int(user["id"]), events)
-    return {"ok": True, "modules": notifications.settings_view(engine, int(user["id"]))}
+    return {"ok": True, "modules": notifications.settings_view(engine, int(user["id"]), user=user)}
 
 
 @app.get("/api/announcements")
@@ -1592,58 +1593,75 @@ async def delete_task(task_id: int, permanent: bool = False,
 
 
 @app.get("/api/users")
-def list_users(_: dict[str, Any] = Depends(require_permission("admin"))):
-    """Сотрудники с должностями (их может быть несколько) и уровнем доступа.
-
-    `roles` — все должности по порядку справочника, `access_level` — максимум по
-    активным (отключённая должность прав не даёт), `role` остаётся основной.
-    """
+def list_users(manager: dict[str, Any] = Depends(require_permission("team_access"))):
+    """Сотрудники с должностями, заявками на регистрацию и статусом входа (без открытых кодов)."""
     with engine.connect() as connection:
         users = connection.execute(text("""
-            SELECT u.id, u.name, u.display_name, u.avatar_rev, u.iiko_id, u.telegram_username,
-                   u.role, u.is_active, u.telegram_id, u.access_code,
+            SELECT u.id, u.name, u.display_name, u.avatar_rev, u.iiko_id, u.phone,
+                   u.telegram_username, u.role, u.is_active, u.telegram_id,
+                   u.registered_at,
+                   (CASE WHEN u.access_code_hash IS NOT NULL AND u.access_code_hash != '' THEN 1 ELSE 0 END) AS has_access_code,
                    u.iiko_uuid, u.iiko_role_name,
                    COALESCE(r.title, u.role) AS role_title
             FROM users u
             LEFT JOIN role_access_config r ON r.role_key = u.role
-            ORDER BY u.is_active DESC, COALESCE(u.display_name, u.name) COLLATE NOCASE
-        """)).mappings().all()
+            ORDER BY CASE WHEN u.role = :pending THEN 0 ELSE 1 END,
+                     u.registered_at DESC,
+                     u.is_active DESC,
+                     COALESCE(u.display_name, u.name) COLLATE NOCASE
+        """), {"pending": access_roles.PENDING_ROLE}).mappings().all()
         roles_map = access_roles.user_roles_map(connection)
+        bio_map = webauthn.credentials_count_map(connection)
     role_names = {**access_roles.labels(), access_roles.PENDING_ROLE: "Ожидает доступа"}
+    is_full_admin = access_roles.allows(manager, "admin")
+    admin_min_level = access_roles.min_level("admin")
     result = []
     for user in users:
-        roles = roles_map.get(int(user["id"])) or []
+        uid = int(user["id"])
+        roles = roles_map.get(uid) or []
         if not roles and user["role"] and user["role"] != access_roles.PENDING_ROLE:
             # Совсем старые аккаунты: назначения ещё нет, берём основную должность.
             key = str(user["role"])
             roles = [{"key": key, "title": role_names.get(key, key),
                       "level": access_roles.level_of(key),
                       "is_active": key in access_roles.role_keys()}]
+        access_pending = user["role"] == access_roles.PENDING_ROLE
+        access_level = max((item["level"] for item in roles), default=0)
+        can_manage = is_full_admin or access_pending or access_level < admin_min_level
         result.append({
-            **dict(user),
+            "id": uid,
+            "name": user["name"],
+            "display_name": user["display_name"],
+            "avatar_rev": int(user["avatar_rev"] or 0),
+            "iiko_id": user["iiko_id"],
+            "phone": user["phone"] or "",
+            "telegram_username": user["telegram_username"],
+            "role": user["role"],
+            "is_active": int(user["is_active"] or 0),
+            "telegram_id": user["telegram_id"],
+            "registered_at": user["registered_at"] or "",
+            "has_access_code": bool(user["has_access_code"]),
+            "biometrics_count": int(bio_map.get(uid, 0)),
+            "iiko_uuid": user["iiko_uuid"],
             # Должность в iiko (модуль `iiko_sync`): название — для карточки в
             # «Команде», `iiko_linked` — связан ли сотрудник с карточкой iiko.
             "iiko_role_name": user["iiko_role_name"] or "",
             "iiko_linked": bool(user["iiko_uuid"]),
             "roles": roles,
             "role_name": roles[0]["title"] if roles else role_names.get(user["role"], user["role"]),
-            "access_level": max((item["level"] for item in roles), default=0),
+            "role_title": user["role_title"],
+            "access_level": access_level,
             "role_active": any(item["is_active"] for item in roles),
-            "access_pending": user["role"] == access_roles.PENDING_ROLE,
+            "access_pending": access_pending,
+            "can_manage": bool(can_manage),
         })
     return result
-
-
-def _clean_username(value: Any) -> str | None:
-    if value is None or not str(value).strip():
-        return None
-    return str(value).strip().lstrip("@").lower()
 
 
 def _validate_user_payload(payload: Any, partial: bool = False) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="Ожидался объект пользователя")
-    allowed = {"name", "iiko_id", "telegram_username", "role", "roles", "is_active"}
+    allowed = {"name", "iiko_id", "phone", "telegram_username", "role", "roles", "is_active"}
     unknown = set(payload) - allowed
     if unknown:
         raise HTTPException(status_code=422, detail=f"Переданы неизвестные поля: {', '.join(sorted(unknown))}")
@@ -1683,13 +1701,51 @@ def _validate_user_payload(payload: Any, partial: bool = False) -> dict[str, Any
             values["iiko_id"] = int(values["iiko_id"]) if values["iiko_id"] not in (None, "") else None
         except (TypeError, ValueError) as error:
             raise HTTPException(status_code=422, detail="Iiko ID должен быть числом") from error
+    if "phone" in values:
+        raw_phone = values["phone"]
+        if raw_phone is None or not str(raw_phone).strip():
+            values["phone"] = None
+        else:
+            try:
+                values["phone"] = access_code.normalize_phone(raw_phone)
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from error
     if "telegram_username" in values:
-        values["telegram_username"] = _clean_username(values["telegram_username"])
+        try:
+            values["telegram_username"] = access_code.normalize_telegram(values["telegram_username"])
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
     if "is_active" in values:
         if not isinstance(values["is_active"], bool):
             raise HTTPException(status_code=422, detail="Статус активности должен быть булевым")
         values["is_active"] = int(values["is_active"])
     return values
+
+
+def _assert_can_manage_roles(manager: dict[str, Any], roles: list[str]) -> None:
+    """Уровень 3 не может назначать должности уровня 4 (супер-пользователя)."""
+    if access_roles.allows(manager, "admin"):
+        return
+    admin_level = access_roles.min_level("admin")
+    if any(access_roles.level_of(key) >= admin_level for key in roles):
+        raise HTTPException(
+            status_code=403,
+            detail="Назначение должностей уровня 4 доступно только супер-пользователю",
+        )
+
+
+def _assert_can_manage_target(manager: dict[str, Any], connection: Any, user_id: int, current_role: str) -> None:
+    """Уровень 3 не может изменять, блокировать или сбрасывать код сотрудникам уровня 4."""
+    if access_roles.allows(manager, "admin"):
+        return
+    roles = access_roles.roles_of(connection, user_id)
+    if not roles and current_role and current_role != access_roles.PENDING_ROLE:
+        roles = [current_role]
+    if access_roles.user_level(roles) >= access_roles.min_level("admin"):
+        raise HTTPException(
+            status_code=403,
+            detail="Управлять учётной записью уровня 4 может только супер-пользователь",
+        )
 
 
 def _grant_base_xp(connection: Any, user_id: int, role: str) -> int:
@@ -1729,10 +1785,12 @@ def _backfill_base_xp() -> int:
 
 
 @app.post("/api/users")
-async def create_user(request: Request, manager: dict[str, Any] = Depends(require_permission_csrf("admin"))):
+async def create_user(request: Request, manager: dict[str, Any] = Depends(require_permission_csrf("team_access"))):
     values = _validate_user_payload(await request.json())
     roles = values.pop("roles")
+    _assert_can_manage_roles(manager, roles)
     values.setdefault("iiko_id", None)
+    values.setdefault("phone", None)
     values.setdefault("telegram_username", None)
     # Пользователь создаётся с основной должностью, затем список должностей
     # записывается целиком: `set_user_roles` сам выберет основную по справочнику.
@@ -1741,13 +1799,13 @@ async def create_user(request: Request, manager: dict[str, Any] = Depends(requir
         try:
             result = connection.execute(
                 text("""
-                    INSERT INTO users (name, iiko_id, telegram_username, role, is_active)
-                    VALUES (:name, :iiko_id, :telegram_username, :role, 1)
+                    INSERT INTO users (name, iiko_id, phone, telegram_username, avatar_rev, role, is_active)
+                    VALUES (:name, :iiko_id, :phone, :telegram_username, 0, :role, 1)
                 """),
                 values,
             )
         except IntegrityError as error:
-            raise HTTPException(status_code=409, detail="Iiko ID или Telegram username уже используется") from error
+            raise HTTPException(status_code=409, detail="Iiko ID, телефон или Telegram username уже используется") from error
         new_user_id = int(result.lastrowid)
         primary = access_roles.set_user_roles(connection, new_user_id, roles)
         # Должность выше настроенного порога сразу даёт базовый опыт: не нужно
@@ -1758,50 +1816,83 @@ async def create_user(request: Request, manager: dict[str, Any] = Depends(requir
 
 
 @app.patch("/api/users/{user_id}")
-async def update_user(user_id: int, request: Request, manager: dict[str, Any] = Depends(require_permission_csrf("admin"))):
+async def update_user(user_id: int, request: Request, manager: dict[str, Any] = Depends(require_permission_csrf("team_access"))):
     payload = await request.json()
-    # Выдача нового кода — отдельное действие: наставник видит код и отдаёт его лично.
-    regenerate = bool(isinstance(payload, dict) and payload.pop("regenerate_code", False))
+    reset_code = bool(isinstance(payload, dict) and payload.pop("reset_code", False))
     values = _validate_user_payload(payload, partial=True)
     roles = values.pop("roles", None)
-    if not values and roles is None and not regenerate:
+    if roles is not None:
+        _assert_can_manage_roles(manager, roles)
+    if not values and roles is None and not reset_code:
         raise HTTPException(status_code=422, detail="Нет полей для обновления")
-    assignments = ", ".join(f"{key} = :{key}" for key in values)
-    has_fields = bool(assignments)
-    values["user_id"] = user_id
+
+    became_active_staff = False
     with engine.begin() as connection:
         current_user = connection.execute(
             text("SELECT role, is_active FROM users WHERE id = :user_id"), {"user_id": user_id}
         ).mappings().first()
         if not current_user:
             raise HTTPException(status_code=404, detail="Пользователь не найден")
+        _assert_can_manage_target(manager, connection, user_id, str(current_user["role"] or ""))
+
+        was_pending = current_user["role"] == access_roles.PENDING_ROLE
+        if was_pending and roles is not None and "is_active" not in values:
+            values["is_active"] = 1
+
+        assignments = ", ".join(f"{key} = :{key}" for key in values)
+        has_fields = bool(assignments)
+        params = {**values, "user_id": user_id}
+
         # Основная должность — первая в списке (порядок задаёт справочник).
         target_role = roles[0] if roles else current_user["role"]
         target_active = values.get("is_active", current_user["is_active"])
         if target_role == access_roles.PENDING_ROLE and target_active:
             raise HTTPException(status_code=400, detail="Назначьте должность до выдачи доступа")
-        # Права определяет справочник должностей: если правка снимает доступ к
-        # панели управления, в команде должен остаться другой супер-пользователь.
-        # Проверяем состояние «после» — тогда стартовое состояние (уровня 4 ещё
-        # ни у кого нет) не мешает назначить первого супер-пользователя.
+
         admins_before = access_roles.admin_user_count(connection)
         try:
             if has_fields:
-                result = connection.execute(text(f"UPDATE users SET {assignments}, updated_at = CURRENT_TIMESTAMP WHERE id = :user_id"), values)
+                result = connection.execute(
+                    text(f"UPDATE users SET {assignments}, updated_at = CURRENT_TIMESTAMP WHERE id = :user_id"),
+                    params,
+                )
                 if result.rowcount == 0:
                     raise HTTPException(status_code=404, detail="Пользователь не найден")
         except IntegrityError as error:
-            raise HTTPException(status_code=409, detail="Iiko ID или Telegram username уже используется") from error
+            raise HTTPException(status_code=409, detail="Iiko ID, телефон или Telegram username уже используется") from error
         if roles is not None:
             access_roles.set_user_roles(connection, user_id, roles)
         if admins_before and not access_roles.admin_user_count(connection):
             raise HTTPException(status_code=400, detail="Нельзя убрать последнего супер-пользователя")
-        # Повышение до должности с базовым опытом сразу его начисляет. Понижение
-        # до уровня 0 и деактивация опыт не обнуляют: начисления остаются в логе.
         if roles and target_active:
             _grant_base_xp(connection, user_id, target_role)
-    if regenerate:
-        return {"ok": True, "code": access_code.set_access_code(engine, user_id)}
+        became_active_staff = was_pending and target_role != access_roles.PENDING_ROLE and bool(target_active)
+
+    if became_active_staff:
+        notifications.mark_entity_read_all(engine, "registration_request", user_id)
+    if reset_code:
+        access_code.reset_user_credentials(engine, user_id)
+        return {"ok": True, "code_reset": True}
+    return {"ok": True}
+
+
+@app.delete("/api/users/{user_id}")
+def delete_pending_user(user_id: int, manager: dict[str, Any] = Depends(require_permission_csrf("team_access"))):
+    """Отклоняет и удаляет неактивную заявку на регистрацию."""
+    with engine.begin() as connection:
+        current_user = connection.execute(
+            text("SELECT role, is_active FROM users WHERE id = :id"), {"id": user_id}
+        ).mappings().first()
+        if not current_user:
+            raise HTTPException(status_code=404, detail="Заявка не найдена")
+        if current_user["role"] != access_roles.PENDING_ROLE or int(current_user["is_active"] or 0):
+            raise HTTPException(status_code=409, detail="Удалять можно только неактивные заявки на регистрацию")
+        connection.execute(text("UPDATE web_login_attempts SET user_id = NULL WHERE user_id = :id"), {"id": user_id})
+        connection.execute(text("DELETE FROM user_roles WHERE user_id = :id"), {"id": user_id})
+        connection.execute(text("DELETE FROM user_webauthn_credentials WHERE user_id = :id"), {"id": user_id})
+        connection.execute(text("DELETE FROM notifications WHERE user_id = :id"), {"id": user_id})
+        connection.execute(text("DELETE FROM users WHERE id = :id"), {"id": user_id})
+    notifications.mark_entity_read_all(engine, "registration_request", user_id)
     return {"ok": True}
 
 

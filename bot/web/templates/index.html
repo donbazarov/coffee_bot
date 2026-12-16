@@ -31,6 +31,7 @@
   <script src="/static/drafts.js?v={{ static_version }}" defer></script>
   <script src="/static/rich-editor.js?v={{ static_version }}" defer></script>
   <script src="/static/kb-nav.js?v={{ static_version }}" defer></script>
+  <script src="/static/auth.js?v={{ static_version }}" defer></script>
   <script src="/static/app.js?v={{ static_version }}" defer></script>
   <script src="/static/pwa-install.js?v={{ static_version }}" defer></script>
   <script src="/static/chat.js?v={{ static_version }}" defer></script>
@@ -110,6 +111,7 @@
     <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 4.5-9 4.5-9-4.5z"/><path d="M3 12l9 4.5 9-4.5"/><path d="M3 16.5L12 21l9-4.5"/></symbol>
     <symbol id="i-collapse-all" viewBox="0 0 24 24"><path d="M7 20l5-5 5 5"/><path d="M7 4l5 5 5-5"/></symbol>
     <symbol id="i-expand-all" viewBox="0 0 24 24"><path d="M7 15l5 5 5-5"/><path d="M7 9l5-5 5 5"/></symbol>
+    <symbol id="i-fingerprint" viewBox="0 0 24 24"><path d="M12 10a2 2 0 0 0-2 2c0 1.4-.2 2.9-.7 4.2"/><path d="M14 13.1c0 2.4-.5 4.4-1.4 6.1"/><path d="M17.3 17.5c.4-1.3.7-2.8.7-4.5a6 6 0 0 0-12 0c0 1.3-.3 2.5-.8 3.6"/><path d="M7.5 18.8c.9-1.6 1.5-3.6 1.5-5.8a3 3 0 0 1 6 0v1"/><path d="M4.6 10.6A8 8 0 0 1 19.4 10"/><path d="M12 4.1A8 8 0 0 1 20 12c0 1.7-.2 3.4-.6 4.9"/></symbol>
   </svg>
   {# SVG-фильтры для Liquid Glass (экспериментальный стиль). Скрыты (0×0),
      инлайновые — проходят CSP без ослаблений. filter используется в
@@ -168,21 +170,135 @@
       {% endif %}
 
       {% if not bot_login_enabled and not telegram_login_enabled %}
-      {# Штатный вход: Iiko ID (или @username) + код доступа. Обычная форма, без JS. #}
-      <form class="login-actions login-form" method="post" action="/auth/login" autocomplete="off">
-        <label class="account-field">Iiko ID или @username
-          <span class="account-field-row">
-            <input name="login" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="1042">
-          </span>
-        </label>
-        <label class="account-field">Код доступа
-          <span class="account-field-row">
-            <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="[0-9]{4}" required placeholder="0000">
-          </span>
-        </label>
-        <button class="button button-primary button-login" type="submit">Войти</button>
-        <p class="login-hint">Код выдаёт наставник. Свой код можно поменять в личном кабинете.</p>
-      </form>
+      <div class="auth-flow" id="auth-flow">
+        <div class="theme-switch auth-mode-switch" id="auth-mode-switch" role="tablist" aria-label="Режим входа">
+          <button type="button" role="tab" aria-selected="true" data-auth-mode="login" class="is-selected">Вход</button>
+          <button type="button" role="tab" aria-selected="false" data-auth-mode="register">Регистрация</button>
+        </div>
+
+        <section class="auth-panel" id="auth-step-identify">
+          <form class="login-actions login-form" id="auth-identify-form" method="post" action="/auth/login" autocomplete="on">
+            <label class="account-field">Iiko ID, телефон или @telegram
+              <span class="account-field-row">
+                <input name="login" id="auth-login-input" autocomplete="username" autocapitalize="off" spellcheck="false" required placeholder="1042, +7 999 123-45-67 или @username">
+              </span>
+            </label>
+            <button class="button button-primary button-login" type="submit" id="auth-identify-submit">Продолжить</button>
+          </form>
+          <div class="auth-biometric-quick-wrap" id="auth-biometric-quick-wrap" hidden>
+            <div class="auth-divider"><span>или</span></div>
+            <button class="button button-quiet button-login auth-biometric-btn" type="button" id="auth-biometric-quick">
+              <svg class="icon" aria-hidden="true"><use href="#i-fingerprint"></use></svg>
+              <span>Войти по Face ID / биометрии</span>
+            </button>
+          </div>
+          <p class="login-hint">Первый раз здесь? Переключитесь на «Регистрация» сверху, чтобы отправить заявку.</p>
+        </section>
+
+        <section class="auth-panel" id="auth-step-code" hidden>
+          <div class="auth-greeting">
+            <div>
+              <p class="eyebrow">АККАУНТ</p>
+              <strong id="auth-code-greeting">Сотрудник</strong>
+            </div>
+            <button class="text-button" type="button" id="auth-back-identify">Сменить аккаунт</button>
+          </div>
+          <form class="login-actions login-form" id="auth-code-form" autocomplete="off">
+            <label class="account-field">Личный код доступа (4–6 цифр)
+              <span class="account-field-row">
+                <input class="pin-input" name="code" id="auth-code-input" type="password" inputmode="numeric" autocomplete="current-password" minlength="4" maxlength="6" pattern="[0-9]{4,6}" required placeholder="••••">
+              </span>
+            </label>
+            <button class="button button-primary button-login" type="submit" id="auth-code-submit">Войти</button>
+          </form>
+          <button class="button button-quiet button-login auth-biometric-btn" type="button" id="auth-biometric-user" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-fingerprint"></use></svg>
+            <span>Войти по Face ID / биометрии</span>
+          </button>
+          <p class="login-hint">Забыли код? Попросите администратора или наставника сбросить код в разделе «Команда».</p>
+        </section>
+
+        <section class="auth-panel" id="auth-step-setup-code" hidden>
+          <div class="auth-greeting">
+            <div>
+              <p class="eyebrow">ПЕРВЫЙ ВХОД</p>
+              <strong id="auth-setup-greeting">Придумайте код доступа</strong>
+            </div>
+            <button class="text-button" type="button" id="auth-setup-back">Отмена</button>
+          </div>
+          <p class="login-hint">Задайте свой личный PIN из 4–6 цифр. Администраторы не знают и не видят ваш код.</p>
+          <form class="login-actions login-form" id="auth-setup-code-form" autocomplete="off">
+            <label class="account-field">Новый код доступа (4–6 цифр)
+              <span class="account-field-row">
+                <input class="pin-input" name="code" id="auth-setup-pin-1" type="password" inputmode="numeric" autocomplete="new-password" minlength="4" maxlength="6" pattern="[0-9]{4,6}" required placeholder="••••">
+              </span>
+            </label>
+            <label class="account-field">Повторите код доступа
+              <span class="account-field-row">
+                <input class="pin-input" name="code_confirm" id="auth-setup-pin-2" type="password" inputmode="numeric" autocomplete="new-password" minlength="4" maxlength="6" pattern="[0-9]{4,6}" required placeholder="••••">
+              </span>
+            </label>
+            <button class="button button-primary button-login" type="submit" id="auth-setup-submit">Сохранить код и войти</button>
+          </form>
+        </section>
+
+        <section class="auth-panel" id="auth-step-biometrics" hidden>
+          <div class="auth-biometrics-card">
+            <div class="auth-biometrics-icon"><svg class="icon" aria-hidden="true"><use href="#i-fingerprint"></use></svg></div>
+            <p class="eyebrow">БЫСТРЫЙ ВХОД</p>
+            <h3>Подключить Face ID / биометрию?</h3>
+            <p class="login-hint">На этом устройстве можно заходить в одно касание без ввода цифр. При необходимости вы всегда сможете войти по своему PIN-коду или управлять устройствами в кабинете.</p>
+            <div class="auth-biometrics-actions">
+              <button class="button button-primary button-login" type="button" id="auth-biometrics-enable">
+                <svg class="icon" aria-hidden="true"><use href="#i-fingerprint"></use></svg>
+                <span>Подключить биометрию</span>
+              </button>
+              <button class="button button-quiet button-login" type="button" id="auth-biometrics-skip">Пропустить</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="auth-panel" id="auth-step-register" hidden>
+          <form class="login-actions login-form auth-register-form" id="auth-register-form" autocomplete="on">
+            <label class="account-field">Имя и фамилия
+              <span class="account-field-row">
+                <input name="name" maxlength="100" required autocomplete="name" placeholder="Например: Алина Смирнова">
+              </span>
+            </label>
+            <label class="account-field">Контактный телефон
+              <span class="account-field-row">
+                <input name="phone" type="tel" inputmode="tel" required autocomplete="tel" placeholder="+7 999 123-45-67">
+              </span>
+            </label>
+            <label class="account-field">Номер iiko <span class="optional">необязательно</span>
+              <span class="account-field-row">
+                <input name="iiko_id" inputmode="numeric" placeholder="Например, 1042">
+              </span>
+            </label>
+            <label class="account-field">Аккаунт Telegram <span class="optional">необязательно</span>
+              <span class="account-field-row">
+                <input name="telegram_username" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="@username">
+              </span>
+            </label>
+            <button class="button button-primary button-login" type="submit" id="auth-register-submit">Отправить заявку</button>
+            <p class="login-hint">После одобрения заявки вы сами придумаете личный код доступа при первом входе.</p>
+          </form>
+        </section>
+
+        <section class="auth-panel" id="auth-step-pending" hidden>
+          <div class="auth-pending-card">
+            <div class="auth-pending-badge"><span class="status-light"></span><span>ЗАЯВКА НА РАССМОТРЕНИИ</span></div>
+            <h3 id="auth-pending-title">Ожидайте подтверждения</h3>
+            <p class="login-hint" id="auth-pending-text">Руководитель или наставник получил уведомление и скоро активирует вашу учётную запись. Когда доступ откроют, здесь сразу появится настройка кода входа.</p>
+            <div class="auth-pending-actions">
+              <button class="button button-primary" type="button" id="auth-pending-check">Проверить статус</button>
+              <button class="button button-quiet" type="button" id="auth-pending-reset">Войти в другой аккаунт</button>
+            </div>
+          </div>
+        </section>
+
+        <p class="login-error" id="auth-error" role="alert" hidden></p>
+      </div>
       {% endif %}
       {% if login_error %}<p class="login-error" role="alert">{{ login_error }}</p>{% endif %}
       {% if auth_error %}<p class="login-error" role="alert">{{ auth_error }}</p>{% endif %}
@@ -639,15 +755,54 @@
           <p class="account-note" id="workload-note" role="status"></p>
         </section>
         <section class="panel settings-panel" id="access-code-panel">
-          <div class="panel-heading"><div><p class="eyebrow">ВХОД</p><h3>Код доступа</h3></div></div>
+          <div class="panel-heading"><div><p class="eyebrow">ВХОД И БЕЗОПАСНОСТЬ</p><h3>Код доступа и биометрия</h3></div></div>
           <div class="appearance-group">
-            <strong>Ваш код</strong>
-            <small>Вход на сайте: ваш Iiko ID и этот код. Код можно менять сколько угодно — вход на этом устройстве сохранится.</small>
+            <strong>Данные для входа</strong>
+            <small>Войти можно по любому из ваших привязанных идентификаторов.</small>
+            <div class="profile-login-meta">
+              <span class="profile-login-chip">Iiko: <strong>{{ user.iiko_id or 'не указан' }}</strong></span>
+              <span class="profile-login-chip">Тел: <strong>{{ user.phone or 'не указан' }}</strong></span>
+              <span class="profile-login-chip">TG: <strong>{{ ('@' + user.telegram_username) if user.telegram_username else 'не указан' }}</strong></span>
+            </div>
+          </div>
+          <div class="appearance-group">
+            <strong>Личный код доступа (PIN)</strong>
+            <small>{{ 'Код доступа установлен и хранится в зашифрованном виде — администраторы его не видят.' if user.has_access_code else 'Код доступа ещё не задан — задайте свой личный PIN из 4–6 цифр.' }}</small>
             <div class="account-field-row code-row">
-              <span class="code-chip" id="access-code-value">{{ user.access_code or '—' }}</span>
-              <button class="button button-quiet" type="button" id="access-code-refresh">Сменить код</button>
+              <button class="button button-quiet" type="button" id="profile-pin-toggle">{{ 'Изменить код доступа' if user.has_access_code else 'Задать код доступа' }}</button>
               <button class="button button-quiet" type="button" id="logout-all">Выйти на всех устройствах</button>
             </div>
+            <form class="template-form profile-pin-form" id="profile-pin-form" hidden autocomplete="off">
+              {% if user.has_access_code %}
+              <label>Текущий код
+                <input class="pin-input" name="current_code" type="password" inputmode="numeric" minlength="4" maxlength="6" pattern="[0-9]{4,6}" required placeholder="••••" autocomplete="current-password">
+              </label>
+              {% endif %}
+              <div class="profile-pin-grid">
+                <label>Новый код (4–6 цифр)
+                  <input class="pin-input" name="new_code" type="password" inputmode="numeric" minlength="4" maxlength="6" pattern="[0-9]{4,6}" required placeholder="••••" autocomplete="new-password">
+                </label>
+                <label>Повторите новый код
+                  <input class="pin-input" name="new_code_confirm" type="password" inputmode="numeric" minlength="4" maxlength="6" pattern="[0-9]{4,6}" required placeholder="••••" autocomplete="new-password">
+                </label>
+              </div>
+              <div class="template-form-actions">
+                <button class="button button-primary" type="submit" id="profile-pin-submit">Сохранить код</button>
+                <button class="button button-quiet" type="button" id="profile-pin-cancel">Отмена</button>
+              </div>
+            </form>
+          </div>
+          <div class="appearance-group" id="biometrics-section">
+            <strong>Биометрия / Face ID</strong>
+            <small>Быстрый вход на привязанных устройствах без ввода кода доступа.</small>
+            <div class="biometrics-list" id="biometrics-list"></div>
+            <div class="account-field-row code-row">
+              <button class="button button-quiet" type="button" id="biometrics-add">
+                <svg class="icon" aria-hidden="true"><use href="#i-fingerprint"></use></svg>
+                <span>Подключить на этом устройстве</span>
+              </button>
+            </div>
+            <p class="account-note" id="biometrics-note" role="status"></p>
           </div>
           <p class="account-note" id="access-code-note" role="status"></p>
         </section>
@@ -1017,17 +1172,27 @@
         {% endif %}
       </section>
 
-      {% if 'admin' in allowed and modules['team'].enabled %}
+      {% if 'team_access' in allowed and modules['team'].enabled %}
       <section class="view" id="team-view" hidden>
-        <div class="section-heading"><div class="team-heading-actions"><button type="button" class="button button-primary" id="add-user-button"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg> Добавить сотрудника</button><button type="button" class="button button-quiet" id="sync-iiko-employees-button" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg> Обновить должности iiko</button></div></div>
+        <div class="section-heading"><div class="team-heading-actions"><button type="button" class="button button-primary" id="add-user-button"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg> Добавить сотрудника</button>{% if 'admin' in allowed %}<button type="button" class="button button-quiet" id="sync-iiko-employees-button" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg> Обновить должности iiko</button>{% endif %}</div></div>
+        {% if 'admin' in allowed %}
         <div class="theme-switch team-tabs" role="group" aria-label="Разделы команды">
           <button type="button" data-team-tab="access" class="is-selected">Доступ и роли</button>
           <button type="button" data-team-tab="workload">Расчет часов</button>
         </div>
+        {% endif %}
         <div class="team-panel" id="team-access-panel">
+          <section class="pending-users-panel" id="pending-users-section" hidden>
+            <div class="panel-heading">
+              <div><p class="eyebrow">НОВЫЕ ЗАЯВКИ</p><h3>Ожидают активации</h3></div>
+              <span class="panel-index" id="pending-users-count">0</span>
+            </div>
+            <div class="pending-users-list" id="pending-users-list"></div>
+          </section>
           <div class="team-summary"><span class="status-light"></span><span id="team-count">Загрузка команды</span><span class="team-summary-note">УЧЁТНЫЕ ЗАПИСИ</span></div>
           <div class="user-list" id="user-list"></div>
         </div>
+        {% if 'admin' in allowed %}
         <div class="team-panel workload-view" id="team-workload-panel" hidden>
           <div class="workload-toolbar">
             <div class="workload-period">
@@ -1067,6 +1232,7 @@
             <div class="workload-quota-grid" id="workload-quota-grid"></div>
           </section>
         </div>
+        {% endif %}
       </section>
       {% endif %}
 
@@ -1193,7 +1359,7 @@
       {% if modules['drinks'].enabled %}<button class="nav-item" type="button" data-view="drinks"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-latte"></use></svg><span class="nav-badge" data-badge-module="drinks" hidden></span></span><span>Описание напитков</span></button>{% endif %}
       <div class="drawer-divider"></div>
       {% if modules['chat'].enabled %}<button class="nav-item" type="button" data-view="chat"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg><span class="nav-badge" data-badge-module="chat" hidden></span></span><span>Чат</span></button>{% endif %}
-      {% if 'admin' in allowed and modules['team'].enabled %}<button class="nav-item" type="button" data-view="team"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-team"></use></svg></span><span>Команда</span></button>{% endif %}
+      {% if 'team_access' in allowed and modules['team'].enabled %}<button class="nav-item" type="button" data-view="team"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-team"></use></svg><span class="nav-badge" data-badge-module="team" hidden></span></span><span>Команда</span></button>{% endif %}
       {% if 'analytics' in allowed and modules['analytics'].enabled %}<button class="nav-item" type="button" data-view="analytics"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-chart"></use></svg></span><span>Аналитика</span></button>{% endif %}
       <div class="drawer-divider"></div>
       <button class="nav-item" type="button" data-view="profile"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-profile"></use></svg></span><span>Личный кабинет</span></button>
@@ -1294,8 +1460,10 @@
     <div class="session-detail-comments" id="session-detail-comments"></div>
     <div class="dialog-actions"><button class="button button-primary dialog-close" type="button">Закрыть</button></div>
   </dialog>
+  {% if 'team_access' in allowed %}
+  <dialog class="user-dialog" id="user-dialog"><form id="user-form"><div class="dialog-top"><div><p class="eyebrow" id="user-dialog-kicker">НОВАЯ ЗАПИСЬ</p><h2 id="user-dialog-title">Сотрудник</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><label>Имя<input name="name" maxlength="100" required autocomplete="name" placeholder="Имя и фамилия"></label><fieldset class="template-flags user-roles-field"><legend>Должности</legend><p class="field-hint" id="user-roles-hint">Можно несколько. Права даёт максимальный уровень, задачи приходят по каждой должности. Основная (график смен и нормо-часы) — самая высокая по уровню: список идёт от высоких должностей к низким.</p><div class="role-picker" id="user-form-roles"></div></fieldset><label>Iiko ID <span class="optional">необязательно</span><input name="iiko_id" inputmode="numeric" placeholder="Например, 1042"></label><p class="user-dialog-note" id="user-dialog-iiko-role" hidden></p><label>Телефон <span class="optional">необязательно</span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 999 123-45-67"></label><label>Telegram username <span class="optional">без @</span><input name="telegram_username" autocomplete="off" placeholder="username"></label>{% if 'admin' in allowed %}<fieldset class="template-flags user-workload-fields"><legend>Нормо-часы в месяц</legend><div class="workload-form-grid"><label>Минимум, ч<input name="min_hours" type="number" min="0" max="744" step="1" inputmode="numeric"></label><label>Оптимум, ч<input name="opt_hours" type="number" min="0" max="744" step="1" inputmode="numeric"></label><label>Максимум, ч<input name="max_hours" type="number" min="0" max="744" step="1" inputmode="numeric"></label></div></fieldset>{% endif %}<p class="dialog-error" id="user-form-error" role="alert" hidden></p><div class="dialog-actions"><button class="button button-quiet dialog-close" type="button">Отмена</button><button class="button button-primary" id="user-form-submit" type="submit">Добавить</button></div></form></dialog>
+  {% endif %}
   {% if 'admin' in allowed %}
-  <dialog class="user-dialog" id="user-dialog"><form id="user-form"><div class="dialog-top"><div><p class="eyebrow" id="user-dialog-kicker">НОВАЯ ЗАПИСЬ</p><h2 id="user-dialog-title">Сотрудник</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><label>Имя<input name="name" maxlength="100" required autocomplete="name" placeholder="Имя и фамилия"></label><fieldset class="template-flags user-roles-field"><legend>Должности</legend><p class="field-hint" id="user-roles-hint">Можно несколько. Права даёт максимальный уровень, задачи приходят по каждой должности. Основная (график смен и нормо-часы) — самая высокая по уровню: список идёт от высоких должностей к низким.</p><div class="role-picker" id="user-form-roles"></div></fieldset><label>Iiko ID <span class="optional">необязательно</span><input name="iiko_id" inputmode="numeric" placeholder="Например, 1042"></label><p class="user-dialog-note" id="user-dialog-iiko-role" hidden></p><label>Telegram username <span class="optional">без @</span><input name="telegram_username" autocomplete="off" placeholder="username"></label><fieldset class="template-flags user-workload-fields"><legend>Нормо-часы в месяц</legend><div class="workload-form-grid"><label>Минимум, ч<input name="min_hours" type="number" min="0" max="744" step="1" inputmode="numeric"></label><label>Оптимум, ч<input name="opt_hours" type="number" min="0" max="744" step="1" inputmode="numeric"></label><label>Максимум, ч<input name="max_hours" type="number" min="0" max="744" step="1" inputmode="numeric"></label></div></fieldset><p class="dialog-error" id="user-form-error" role="alert" hidden></p><div class="dialog-actions"><button class="button button-quiet dialog-close" type="button">Отмена</button><button class="button button-primary" id="user-form-submit" type="submit">Добавить</button></div></form></dialog>
   <dialog class="user-dialog" id="role-dialog">
     <form id="role-form">
       <div class="dialog-top">

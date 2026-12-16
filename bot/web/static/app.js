@@ -1254,20 +1254,57 @@ async function submitQualityEvaluation(dialog, keepOpen) {
   }
 }
 
+function formatShortRegDate(stamp) {
+  if (!stamp) return '';
+  const parsed = new Date(String(stamp).replace(' ', 'T') + (String(stamp).includes('Z') ? '' : 'Z'));
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
 function renderUsers(users) {
   userRecords = users;
   const list = document.querySelector('#user-list');
   const count = document.querySelector('#team-count');
+  const pendingSection = document.querySelector('#pending-users-section');
+  const pendingList = document.querySelector('#pending-users-list');
+  const pendingCountNode = document.querySelector('#pending-users-count');
   if (!list || !count) return;
   // Должность в iiko — только при включённом модуле `iiko_sync`: при выключенном
   // раздел «Команда» рендерится точно так же, как до появления модуля.
   const iikoEnabled = Boolean(modulesState.iiko_sync?.enabled);
   list.classList.toggle('has-iiko', iikoEnabled);
-  const activeCount = users.filter((user) => user.is_active).length;
-  const pendingCount = users.filter((user) => user.access_pending).length;
-  count.textContent = `${activeCount} активных · ${pendingCount} ожидают · ${users.length} всего`;
-  if (!users.length) { list.innerHTML = '<p class="empty-state">Сотрудников пока нет</p>'; return; }
-  list.innerHTML = users.map((user) => {
+  const pendingUsers = users.filter((user) => user.access_pending);
+  const staffUsers = users.filter((user) => !user.access_pending);
+  const activeCount = staffUsers.filter((user) => user.is_active).length;
+
+  if (pendingSection && pendingList) {
+    pendingSection.hidden = pendingUsers.length === 0;
+    if (pendingCountNode) pendingCountNode.textContent = String(pendingUsers.length);
+    pendingList.innerHTML = pendingUsers.map((user) => {
+      const phoneLabel = window.NeftAuth?.formatPhone(user.phone) || user.phone || 'Телефон не указан';
+      const meta = [
+        phoneLabel,
+        user.iiko_id ? `iiko ${user.iiko_id}` : '',
+        user.telegram_username ? `@${user.telegram_username}` : '',
+        user.registered_at ? `подана ${formatShortRegDate(user.registered_at)}` : '',
+      ].filter(Boolean).map((item) => `<span>${escapeHtml(item)}</span>`).join('');
+      return `
+      <article class="pending-user-card" data-user-id="${user.id}">
+        <div class="pending-user-main">
+          <strong>${escapeHtml(user.display_name || user.name)}</strong>
+          <div class="pending-user-meta">${meta}</div>
+        </div>
+        <div class="pending-user-actions">
+          <button class="button button-primary" type="button" data-approve-pending>Активировать</button>
+          <button class="button button-quiet" type="button" data-reject-pending>Отклонить</button>
+        </div>
+      </article>`;
+    }).join('');
+  }
+
+  count.textContent = `${activeCount} активных · ${pendingUsers.length} заявок · ${staffUsers.length} сотрудников`;
+  if (!staffUsers.length) { list.innerHTML = '<p class="empty-state">Сотрудников пока нет</p>'; return; }
+  list.innerHTML = staffUsers.map((user) => {
     const shown = user.display_name || user.name;
     // Должность и уровень приходят из справочника (`/api/users` → role_access_config):
     // бейджи обновляются вместе с вкладкой «Должности и допуски».
@@ -1277,11 +1314,16 @@ function renderUsers(users) {
     const roleTitleHtml = roles.length
       ? roles.map((item) => `<span class="user-role-chip${item.is_active ? '' : ' is-inactive'}">${escapeHtml(item.title)}</span>`).join('')
       : escapeHtml(user.role_name || user.role_title || user.role);
-    const levelBadge = user.access_pending
-      ? 'Без должности'
-      : `Уровень ${Number(user.access_level || 0)}`
-        + (roles.length > 1 ? ` · должностей: ${roles.length}` : '')
-        + (roles.length && !user.role_active ? ' · все отключены' : '');
+    const levelBadge = `Уровень ${Number(user.access_level || 0)}`
+      + (roles.length > 1 ? ` · должностей: ${roles.length}` : '')
+      + (roles.length && !user.role_active ? ' · все отключены' : '');
+    const phoneText = window.NeftAuth?.formatPhone(user.phone) || user.phone || '';
+    const contactsText = [
+      user.iiko_id ? `Iiko ${user.iiko_id}` : '',
+      phoneText,
+    ].filter(Boolean).join(' · ') || 'Контакты не указаны';
+    const bioSuffix = Number(user.biometrics_count || 0) > 0 ? ' · Face ID' : '';
+    const codeStatusHtml = `<span class="user-detail user-code-status${user.has_access_code ? ' is-set' : ' is-unset'}">${user.has_access_code ? 'Код задан' : 'Ожидает кода'}${escapeHtml(bioSuffix)}</span>`;
     // Основная должность в iiko: название из карточки iiko, а если Iiko ID задан,
     // но карточка не найдена — приглушённая пометка «не связан».
     const iikoRoleHtml = !iikoEnabled ? ''
@@ -1290,14 +1332,17 @@ function renderUsers(users) {
         : user.iiko_id && !user.iiko_linked
           ? '<span class="user-detail user-iiko-role is-unlinked" title="Основная должность в iiko">iiko: не связан</span>'
           : '';
+    const actionsHtml = user.can_manage === false
+      ? '<span class="user-detail user-readonly-note">Уровень 4</span>'
+      : `<button class="user-edit" type="button" data-reset-code>Сбросить код</button><button class="user-edit" type="button" data-edit>Изменить</button><button class="user-toggle ${user.is_active ? 'is-active' : ''}" type="button" data-active="${user.is_active ? 'true' : 'false'}">${user.is_active ? 'Активен' : 'Выдать доступ'}</button>`;
     return `
-    <article class="user-row ${user.is_active ? '' : 'is-inactive'} ${user.access_pending ? 'is-pending' : ''}" data-user-id="${user.id}">
+    <article class="user-row ${user.is_active ? '' : 'is-inactive'}" data-user-id="${user.id}">
       <button type="button" class="user-person employee-link" data-open-employee="${user.id}" data-employee-from="team" aria-label="Открыть страницу сотрудника ${escapeHtml(shown)}"><span class="user-avatar">${avatarMarkup(user.id, user.avatar_rev, shown)}</span><strong title="${escapeHtml(shown)}">${escapeHtml(shown)}</strong></button>
-      <span class="user-detail user-iiko">${user.iiko_id ? `Iiko ${escapeHtml(user.iiko_id)}` : 'Iiko не указан'}</span>
+      <span class="user-detail user-iiko" title="${escapeHtml(contactsText)}">${escapeHtml(contactsText)}</span>
       <span class="user-detail user-telegram">${user.telegram_username ? `@${escapeHtml(user.telegram_username)}` : 'Telegram не привязан'}</span>
       <span class="user-detail user-role">${roleTitleHtml}<small class="user-role-level">${escapeHtml(levelBadge)}</small></span>
-      <span class="user-detail user-code">${user.access_code ? `Код ${escapeHtml(user.access_code)}` : 'Кода нет'}</span>${iikoRoleHtml}
-      <div class="user-actions"><button class="user-edit" type="button" data-rotate-code>Новый код</button><button class="user-edit" type="button" data-edit>Изменить</button><button class="user-toggle ${user.is_active ? 'is-active' : ''}" type="button" data-active="${user.is_active ? 'true' : 'false'}" ${user.access_pending ? 'disabled title="Сначала назначьте должность через редактирование"' : ''}>${user.is_active ? 'Активен' : user.access_pending ? 'Ожидает должность' : 'Выдать доступ'}</button></div>
+      ${codeStatusHtml}${iikoRoleHtml}
+      <div class="user-actions">${actionsHtml}</div>
     </article>`; }).join('');
 }
 
@@ -1719,7 +1764,7 @@ function renderWorkloadRequired() {
 /* --- Нормо-часы: личный кабинет и диалог сотрудника -------------------- */
 
 function applyWorkloadFields(form, values) {
-  if (!form) return;
+  if (!form || !form.elements.min_hours) return;
   const data = values || DEFAULT_WORKLOAD_HOURS;
   form.elements.min_hours.value = data.min_hours;
   form.elements.opt_hours.value = data.opt_hours;
@@ -1771,6 +1816,7 @@ function setupWorkloadForm() {
 }
 
 async function loadUserWorkloadFields(form, userId) {
+  if (!form || !form.elements.min_hours || !can('admin')) return;
   try {
     applyWorkloadFields(form, await api(`/api/users/${userId}/workload`));
   } catch (error) { applyWorkloadFields(form, null); }
@@ -2862,6 +2908,7 @@ function openEmployeeProfile(userId, options = {}) {
 function setView(name) {
   const targetModule = Object.values(modulesState).find((module) => module.view === name);
   if (targetModule && !targetModule.enabled) name = 'profile';
+  if (name === 'team' && !can('team_access')) name = 'profile';
   if (name === 'control' && !can('admin')) name = 'profile';
   if (name === 'analytics' && !can('analytics')) name = 'profile';
   const apply = () => {
@@ -2925,6 +2972,9 @@ function setView(name) {
   }
   if (name === 'team') {
     loadUsers();
+    if (Number(notificationsState.summary?.by_module?.team || 0) > 0) {
+      markNotificationsRead({ module: 'team' });
+    }
     // Возврат на «Расчет часов» — освежаем цифры, они могли измениться.
     if (document.querySelector('#team-workload-panel')?.hidden === false) loadWorkload();
   }
@@ -3597,19 +3647,10 @@ function setupProfile() {
     catch (error) { setNote(error.message); }
   });
 
-  // Код доступа: смена не выкидывает текущее устройство (session_epoch не растёт),
-  // а «выйти на всех устройствах» — наоборот, гасит все остальные сессии.
-  const codeNode = document.querySelector('#access-code-value');
+  // Код доступа и биометрия: логику ведёт auth.js, а «выйти на всех устройствах» остаётся здесь.
   const codeNote = document.querySelector('#access-code-note');
   const setCodeNote = (message) => { if (codeNote) codeNote.textContent = message; };
-  document.querySelector('#access-code-refresh')?.addEventListener('click', async () => {
-    setCodeNote('');
-    try {
-      const result = await api('/api/profile/code', { method: 'POST' });
-      if (codeNode) codeNode.textContent = result.code;
-      setCodeNote('Новый код сохранён. Старый больше не действует.');
-    } catch (error) { setCodeNote(error.message); }
-  });
+  window.NeftAuth?.setupProfileSecurity();
   document.querySelector('#logout-all')?.addEventListener('click', async () => {
     setCodeNote('');
     try {
@@ -4167,7 +4208,7 @@ const notificationsState = {
 /* Модуль события → иконка спрайта: тот же код, что в notification_registry. */
 const NOTIF_MODULE_ICONS = {
   qc: 'i-poll', shifts: 'i-calendar', tasks: 'i-kanban', kb: 'i-book',
-  announcements: 'i-bell', drinks: 'i-latte', chat: 'i-chat',
+  announcements: 'i-bell', drinks: 'i-latte', chat: 'i-chat', team: 'i-team',
 };
 
 function renderNotificationBadges() {
@@ -10102,7 +10143,10 @@ function renderUserRolePicker(selectedKeys = null) {
   const picker = document.querySelector('#user-form-roles');
   if (!picker) return;
   const chosen = new Set(selectedKeys || currentUserRoles(picker));
-  const roles = rolesState.roles.filter((role) => role.is_active || chosen.has(role.role_key));
+  const roles = rolesState.roles.filter((role) => (
+    (role.is_active || chosen.has(role.role_key))
+    && (can('admin') || Number(role.access_level) < 4)
+  ));
   if (!roles.length) {
     picker.innerHTML = '<p class="empty-state">Должностей нет — заведите их в панели «Должности и допуски»</p>';
     return;
@@ -10138,8 +10182,7 @@ function markPrimaryRole() {
 }
 
 async function loadRoles() {
-  const panel = document.querySelector('#roles-panel');
-  if (!panel || rolesState.loading) return;
+  if (!(can('admin') || can('team_access')) || rolesState.loading) return;
   rolesState.loading = true;
   rolesSetStatus('Загрузка…');
   try {
@@ -10619,13 +10662,15 @@ function setupDashboard() {
   const dialog = document.querySelector('#user-dialog');
   const form = document.querySelector('#user-form');
   const formError = document.querySelector('#user-form-error');
-  const setDialogMode = async (user = null) => {
+  const setDialogMode = async (user = null, options = {}) => {
     form.reset();
     formError.hidden = true;
+    const isApprove = Boolean(options.approve || user?.access_pending);
     form.dataset.userId = user?.id || '';
-    document.querySelector('#user-dialog-kicker').textContent = user ? 'УЧЁТНАЯ ЗАПИСЬ' : 'НОВАЯ ЗАПИСЬ';
-    document.querySelector('#user-dialog-title').textContent = user ? 'Изменить сотрудника' : 'Сотрудник';
-    document.querySelector('#user-form-submit').textContent = user ? 'Сохранить' : 'Добавить';
+    form.dataset.approvePending = isApprove ? '1' : '';
+    document.querySelector('#user-dialog-kicker').textContent = isApprove ? 'ЗАЯВКА НА ДОСТУП' : (user ? 'УЧЁТНАЯ ЗАПИСЬ' : 'НОВАЯ ЗАПИСЬ');
+    document.querySelector('#user-dialog-title').textContent = isApprove ? 'Активация заявки' : (user ? 'Изменить сотрудника' : 'Сотрудник');
+    document.querySelector('#user-form-submit').textContent = isApprove ? 'Активировать' : (user ? 'Сохранить' : 'Добавить');
     // Текущая должность в iiko (read-only) — только при включённом модуле и только
     // для существующего сотрудника: при правке карты сразу видно статус привязки.
     const iikoNote = document.querySelector('#user-dialog-iiko-role');
@@ -10641,10 +10686,11 @@ function setupDashboard() {
     if (!rolesState.roles.length) await loadRoles();
     if (user) {
       form.elements.name.value = user.name;
-    // Должности приходят списком (`/api/users` → roles, от высоких к низким):
-    // отмечаем все, основной станет самая высокая по уровню.
+      // Должности приходят списком (`/api/users` → roles, от высоких к низким):
+      // отмечаем все, основной станет самая высокая по уровню.
       renderUserRolePicker((user.roles || []).map((item) => item.key));
       form.elements.iiko_id.value = user.iiko_id ?? '';
+      if (form.elements.phone) form.elements.phone.value = user.phone ?? '';
       form.elements.telegram_username.value = user.telegram_username ?? '';
       loadUserWorkloadFields(form, user.id);
     } else {
@@ -10684,16 +10730,44 @@ function setupDashboard() {
     delete payload.opt_hours;
     delete payload.max_hours;
     payload.iiko_id = payload.iiko_id || null;
+    payload.phone = payload.phone || null;
     payload.telegram_username = payload.telegram_username || null;
+    const isApprove = form.dataset.approvePending === '1';
+    if (isApprove) payload.is_active = true;
     try {
       const userId = form.dataset.userId;
       const saved = await api(userId ? `/api/users/${userId}` : '/api/users', { method: userId ? 'PATCH' : 'POST', body: JSON.stringify(payload) });
       const targetId = userId || saved?.id;
-      if (targetId && workload.opt_hours) {
+      if (can('admin') && targetId && workload.opt_hours) {
         await api(`/api/users/${targetId}/workload`, { method: 'PATCH', body: JSON.stringify(workload) });
       }
-      dialog.close(); await loadUsers(); showToast(userId ? 'Изменения сохранены' : 'Сотрудник добавлен');
+      dialog.close();
+      await loadUsers();
+      if (isApprove) loadNotificationSummary();
+      showToast(isApprove ? 'Заявка активирована' : (userId ? 'Изменения сохранены' : 'Сотрудник добавлен'));
     } catch (error) { errorNode.textContent = error.message; errorNode.hidden = false; }
+  });
+
+  document.querySelector('#pending-users-list')?.addEventListener('click', async (event) => {
+    const row = event.target.closest('[data-user-id]');
+    if (!row) return;
+    const userId = row.dataset.userId;
+    if (event.target.closest('[data-approve-pending]')) {
+      const user = userRecords.find((item) => String(item.id) === userId);
+      if (user) setDialogMode(user, { approve: true });
+      return;
+    }
+    if (event.target.closest('[data-reject-pending]')) {
+      const user = userRecords.find((item) => String(item.id) === userId);
+      const label = user?.display_name || user?.name || 'сотрудника';
+      if (!window.confirm(`Отклонить и удалить заявку (${label})?`)) return;
+      try {
+        await api(`/api/users/${userId}`, { method: 'DELETE' });
+        await loadUsers();
+        loadNotificationSummary();
+        showToast('Заявка отклонена');
+      } catch (error) { showToast(error.message); }
+    }
   });
 
   document.querySelector('#user-list')?.addEventListener('click', async (event) => {
@@ -10702,13 +10776,14 @@ function setupDashboard() {
       openEmployeeProfile(Number(employeeTrigger.dataset.openEmployee), { from: 'team' });
       return;
     }
-    const rotateButton = event.target.closest('[data-rotate-code]');
-    if (rotateButton) {
-      const row = rotateButton.closest('[data-user-id]');
+    const resetButton = event.target.closest('[data-reset-code]');
+    if (resetButton) {
+      const row = resetButton.closest('[data-user-id]');
+      if (!window.confirm('Сбросить код доступа, завершить все сессии и удалить привязанную биометрию сотрудника?')) return;
       try {
-        const result = await api(`/api/users/${row.dataset.userId}`, { method: 'PATCH', body: JSON.stringify({ regenerate_code: true }) });
+        await api(`/api/users/${row.dataset.userId}`, { method: 'PATCH', body: JSON.stringify({ reset_code: true }) });
         await loadUsers();
-        showToast(`Новый код доступа: ${result.code}`);
+        showToast('Код доступа сброшен. При следующем входе сотрудник задаст новый код.');
       } catch (error) { showToast(error.message); }
       return;
     }
@@ -11096,4 +11171,7 @@ setupServiceWorker();
 if (document.body.dataset.authenticated === 'true') {
   setupDashboard();
   applyDeepLink(window.location.href);
-} else setupTelegramWait();
+} else {
+  setupTelegramWait();
+  window.NeftAuth?.setupLogin();
+}

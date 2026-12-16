@@ -381,7 +381,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .team-summary { display: flex; align-items: center; gap: 9px; padding: 14px 15px; border: 1px solid var(--line); background: var(--surface); color: var(--text-soft); font-size: 12px; }
 .team-summary-note { margin-left: auto; color: var(--dim); font: 9px var(--mono); letter-spacing: .08em; }
 .user-list { margin-top: 13px; border-top: 1px solid var(--line); }
-.user-row { display: grid; grid-template-columns: minmax(140px, 1.2fr) minmax(82px, .65fr) minmax(90px, .75fr) minmax(86px, .7fr) 150px; align-items: center; gap: 12px; min-height: 67px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.user-row { display: grid; grid-template-columns: minmax(140px, 1.15fr) minmax(110px, .85fr) minmax(90px, .65fr) minmax(96px, .8fr) minmax(96px, .75fr) auto; align-items: center; gap: 12px; min-height: 67px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .user-row.is-inactive { opacity: .52; }
 .user-row.is-pending { opacity: 1; background: var(--accent-faint); }
 .user-person { display: flex; min-width: 0; align-items: center; gap: 10px; }
@@ -390,11 +390,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .user-detail { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .user-role { color: var(--accent); }
 .user-role-level { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
-.user-actions { display: flex; justify-self: end; gap: 6px; }
-/* Модуль `iiko_sync` включён: в карточке сотрудника появляется шестой блок —
+.user-actions { display: flex; justify-self: end; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+/* Модуль `iiko_sync` включён: в карточке сотрудника появляется дополнительный блок —
    основная должность в iiko. Треки сетки переопределены только в этом
    состоянии: при выключенном модуле разметка и вёрстка прежние. */
-.user-list.has-iiko .user-row { grid-template-columns: minmax(140px, 1.2fr) minmax(82px, .65fr) minmax(90px, .75fr) minmax(86px, .7fr) minmax(96px, .8fr) minmax(86px, .7fr) 150px; }
+.user-list.has-iiko .user-row { grid-template-columns: minmax(140px, 1.15fr) minmax(110px, .85fr) minmax(90px, .65fr) minmax(96px, .8fr) minmax(96px, .75fr) minmax(86px, .7fr) auto; }
 .user-iiko-role { color: var(--muted); }
 .user-iiko-role.is-unlinked { color: var(--dim); }
 .team-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -430,8 +430,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 
 @media (max-width: 1080px) {
   .main-area { padding-inline: 24px; }
-  .user-row { grid-template-columns: minmax(130px, 1fr) minmax(77px, .65fr) minmax(80px, .7fr) minmax(80px, .7fr) 150px; }
-  .user-list.has-iiko .user-row { grid-template-columns: minmax(130px, 1fr) minmax(77px, .65fr) minmax(80px, .7fr) minmax(96px, .8fr) minmax(80px, .7fr) 150px; }
+  .user-row { grid-template-columns: minmax(130px, 1fr) minmax(100px, .75fr) minmax(90px, .75fr) minmax(88px, .7fr) auto; }
+  .user-list.has-iiko .user-row { grid-template-columns: minmax(130px, 1fr) minmax(100px, .75fr) minmax(90px, .75fr) minmax(88px, .7fr) minmax(80px, .7fr) auto; }
   .user-telegram { display: none; }
 }
 @media (max-width: 760px) {
@@ -489,10 +489,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .user-iiko, .user-telegram { display: none; }
   .user-actions { grid-column: 2; grid-row: 1 / span 2; flex-direction: column; align-items: stretch; }
   /* Должность в iiko — третьей строкой карточки (модуль `iiko_sync` включён),
-     «Код» уезжает ниже, чтобы блоки не наезжали друг на друга. */
+     статус кода уезжает ниже, чтобы блоки не наезжали друг на друга. */
   .user-list.has-iiko .user-row { grid-template-columns: minmax(0,1fr) auto; }
   .user-list.has-iiko .user-iiko-role { grid-column: 1; grid-row: 3; padding-left: 42px; }
-  .user-list.has-iiko .user-code { grid-column: 1; grid-row: 4; }
+  .user-code-status { grid-column: 1; grid-row: 3; padding-left: 42px; }
+  .user-list.has-iiko .user-code-status { grid-column: 1; grid-row: 4; padding-left: 42px; }
   .user-edit, .user-toggle { padding: 5px 7px; font-size: 9px; }
   .team-summary { font-size: 11px; }
   .team-summary-note { font-size: 8px; }
@@ -3713,5 +3714,73 @@ button.chat-author.chat-profile-trigger:hover { text-decoration: underline; text
   .employee-chat-btn { --btn-h: 44px; min-height: 44px; }
   .chat-thread-peer { min-height: 44px; }
   .user-person.employee-link { min-height: 40px; }
+}
+
+/* --- Саморегистрация, личный PIN, биометрия и заявки в «Команде» ------- */
+
+.auth-flow { display: flex; flex-direction: column; align-items: stretch; gap: 18px; max-width: 400px; margin-top: 30px; }
+.auth-mode-switch { align-self: flex-start; }
+.auth-panel { display: flex; flex-direction: column; gap: 14px; }
+.auth-panel[hidden], .auth-mode-switch[hidden], .auth-biometric-quick-wrap[hidden] { display: none; }
+.auth-flow .login-actions { margin-top: 0; max-width: 100%; }
+.auth-flow .login-form { width: 100%; max-width: 100%; }
+.auth-flow .account-field { width: 100%; }
+.auth-flow .account-field-row { width: 100%; }
+.auth-flow input { width: 100%; min-height: 46px; }
+.pin-input { font-family: var(--mono); font-size: 18px; letter-spacing: .28em; }
+.auth-greeting { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); background: var(--surface); }
+.auth-greeting strong { display: block; margin-top: 2px; font-size: 15px; font-weight: 600; color: var(--text); }
+.auth-divider { display: flex; align-items: center; gap: 12px; margin: 4px 0; color: var(--dim); font: 10px var(--mono); text-transform: uppercase; letter-spacing: .1em; }
+.auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.auth-biometric-quick-wrap { display: flex; flex-direction: column; gap: 10px; }
+.auth-biometric-btn { width: 100%; justify-content: center; gap: 8px; }
+.auth-biometrics-card,
+.auth-pending-card { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px 18px; border: 1px solid var(--line); background: var(--surface); }
+.auth-biometrics-icon { display: grid; width: 44px; height: 44px; place-items: center; border: 1px solid var(--accent-line); border-radius: 50%; background: var(--accent-faint); color: var(--accent); }
+.auth-biometrics-icon .icon { width: 22px; height: 22px; }
+.auth-biometrics-card h3,
+.auth-pending-card h3 { margin: 0; font-size: 20px; }
+.auth-biometrics-actions,
+.auth-pending-actions { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; margin-top: 4px; }
+.auth-pending-badge { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); font: 10px var(--mono); letter-spacing: .12em; }
+
+.profile-login-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.profile-login-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); background: var(--field-bg); color: var(--muted); font-size: 11px; }
+.profile-login-chip strong { color: var(--text); font-weight: 500; }
+.profile-pin-form { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.profile-pin-form[hidden] { display: none; }
+.profile-pin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.biometrics-list { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; }
+.biometrics-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); background: var(--field-bg); }
+.biometrics-icon { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border: 1px solid var(--accent-line); border-radius: 50%; color: var(--accent); }
+.biometrics-copy { min-width: 0; flex: 1; }
+.biometrics-copy strong { display: block; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.biometrics-copy small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
+
+.pending-users-panel { margin-bottom: 16px; padding: 16px; border: 1px solid var(--accent-line); background: linear-gradient(135deg, var(--accent-faint), transparent 55%), var(--surface); }
+.pending-users-panel[hidden] { display: none; }
+.pending-users-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.pending-user-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); background: var(--field-bg); }
+.pending-user-main { min-width: 0; flex: 1 1 220px; }
+.pending-user-main strong { display: block; font-size: 14px; font-weight: 600; }
+.pending-user-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.pending-user-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.user-code-status.is-set { color: var(--mint); }
+.user-code-status.is-unset { color: var(--accent); }
+.user-readonly-note { color: var(--dim); font-size: 10px; padding: 4px 6px; }
+
+[data-glass="on"] :is(.auth-greeting, .auth-biometrics-card, .auth-pending-card, .pending-users-panel, .pending-user-card, .biometrics-row) {
+  border-color: var(--lg-border);
+  background-color: var(--lg-fill);
+  border-radius: var(--lg-r-panel);
+  box-shadow: inset 0 1px 0 var(--lg-edge), var(--lg-drop);
+}
+
+@media (max-width: 760px) {
+  .profile-pin-grid { grid-template-columns: 1fr; }
+  .auth-flow { max-width: 100%; }
+  .auth-biometrics-actions .button,
+  .auth-pending-actions .button,
+  .pending-user-actions .button { min-height: 44px; flex: 1 1 auto; justify-content: center; }
 }
 

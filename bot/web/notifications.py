@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Mapping
 from typing import Any, Iterable
 
 from sqlalchemy import text
@@ -414,6 +415,18 @@ def mark_read(engine: Engine, user_id: int, ids: Iterable[int] | None = None, *,
     return int(result.rowcount or 0)
 
 
+def mark_entity_read_all(engine: Engine, entity_type: str, entity_id: int) -> int:
+    """Помечает прочитанными уведомления по сущности сразу у всех получателей."""
+    if not entity_type:
+        return 0
+    with engine.begin() as connection:
+        result = connection.execute(text("""
+            UPDATE notifications SET is_read = 1
+            WHERE is_read = 0 AND entity_type = :entity_type AND entity_id = :entity_id
+        """), {"entity_type": str(entity_type), "entity_id": int(entity_id)})
+    return int(result.rowcount or 0)
+
+
 # --- Настройки пользователя ------------------------------------------------- #
 
 
@@ -440,11 +453,11 @@ def get_settings(engine: Engine, user_id: int) -> dict[str, dict[str, bool]]:
     }
 
 
-def settings_view(engine: Engine, user_id: int) -> list[dict[str, Any]]:
+def settings_view(engine: Engine, user_id: int, user: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
     """Схема реестра + текущие значения — для секции в личном кабинете."""
     current = get_settings(engine, user_id)
     grouped: list[dict[str, Any]] = []
-    for module in registry.settings_schema():
+    for module in registry.settings_schema(user):
         events = [
             {**event, **current.get(event["code"], registry.event_defaults(event["code"]))}
             for event in module["events"]

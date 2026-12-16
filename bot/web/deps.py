@@ -52,7 +52,9 @@ def session_user(request: Request) -> tuple[dict[str, Any] | None, str | None]:
     with engine.connect() as connection:
         user = connection.execute(text("""
             SELECT u.id, u.name, u.display_name, u.role, u.avatar_rev, u.telegram_id,
-                   u.access_code, u.session_epoch,
+                   u.iiko_id, u.phone, u.telegram_username,
+                   (CASE WHEN u.access_code_hash IS NOT NULL AND u.access_code_hash != '' THEN 1 ELSE 0 END) AS has_access_code,
+                   u.session_epoch,
                    COALESCE(r.title, u.role) AS role_title
             FROM users u
             LEFT JOIN role_access_config r ON r.role_key = u.role

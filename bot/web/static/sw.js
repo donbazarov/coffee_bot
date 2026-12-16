@@ -38,6 +38,7 @@ const SHELL = [
   `/static/fonts.css?v=${VERSION}`,
   `/static/theme-boot.js?v=${VERSION}`,
   `/static/app.css?v=${VERSION}`,
+  `/static/auth.js?v=${VERSION}`,
   `/static/drafts.js?v=${VERSION}`,
   `/static/rich-editor.js?v=${VERSION}`,
   `/static/kb-nav.js?v=${VERSION}`,

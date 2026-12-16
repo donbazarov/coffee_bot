@@ -34,8 +34,10 @@
 | `app.py` | FastAPI-приложение и все роуты ядра (панель, график, анонсы, задачи, профиль, команда, аналитика) + подключение роутеров модулей + рендер `index.html` |
 | `deps.py` | зависимости доступа: `require_user`, `require_csrf`, `require_permission(право)`/`require_permission_csrf(право)` (пороги — из `access_roles.PERMISSIONS`) |
 | `access_roles.py` | единственный источник истины по правам: шкала `ACCESS_LEVELS` (0–4) и таблица `PERMISSIONS` (право → минимальный уровень), справочник должностей `role_access_config` (создание/правка/удаление), `GET/POST/PATCH/DELETE /api/roles`, аварийный bootstrap справочника по фактическим ролям команды |
-| `auth.py` | сессии, cookie, Telegram-логин, токены календаря/анонсов и единого ICS-фида (`create_user_feed_token`) |
-| `access_code.py` | вход по коду доступа, защита от подбора |
+| `auth.py` | сессии, cookie, Telegram-логин, токены настройки PIN и ожидания заявки (`create_setup_token`/`create_pending_cookie`), токены календаря/анонсов и единого ICS-фида (`create_user_feed_token`) |
+| `access_code.py` | личные PIN-коды (4–6 цифр, PBKDF2-HMAC-SHA256 хэш), нормализация телефона и поиск по Iiko ID / телефону / `@telegram`, сброс доступа (`reset_user_credentials`), защита от подбора и спама регистраций |
+| `webauthn.py` | WebAuthn / Passkey (Face ID, Touch ID, Windows Hello) на базе `cryptography` без сторонних библиотек: таблицы `user_webauthn_credentials` и `webauthn_challenges`, регистрация и вход |
+| `auth_flow.py` | API-роутер саморегистрации, пошагового входа, первичной настройки PIN, смены PIN (`/api/profile/code`) и управления биометрией (`/api/auth/webauthn/*`) |
 | `modules.py` | реестр модулей: навигация, глобальные вкл/выкл, схемы настроек модулей |
 | `migrations.py` | легаси-миграции (например, `telegram_id`) |
 | `calendar_service.py` | график смен, шаблоны смен, активные бариста, настройки приложения |
@@ -72,6 +74,7 @@
 | `static/rich-editor.js` | общий rich-редактор (`window.NeftRichEditor`: Editor.js + Markdown-тулбар), рендер блоков и единые `@`-упоминания (люди, БЗ, анонсы) |
 | `static/kb-nav.js` | навигация БЗ (`window.NeftKbNav`): автогруппировка системных разделов, архив неактивных, теги раздела, «Свернуть всё» |
 | `static/app.js` | вся логика SPA (~8.5k строк): роутинг экранов, `api()`, фичи |
+| `static/auth.js` | экран входа и саморегистрации (`window.NeftAuth.setupLogin`), пошаговый ввод PIN и привязка/управление биометрией в профиле (`window.NeftAuth.setupProfileSecurity`) |
 | `static/app.css` | стили, включая тему Liquid Glass |
 | `static/chat.js` | логика чата |
 | `static/glass-bg.js`, `theme-boot.js`, `touch.js`, `pwa-install.js`, `sw.js` | фон, тема, тач, PWA |
@@ -104,6 +107,7 @@
 `work_points`, `equipment_units`, `equipment_unit_parts`, `equipment_categories`,
 `equipment_parts`, `location_stock`, `maintenance_logs`, `maintenance_responsibles`,
 `notifications`, `user_notification_settings`, `role_access_config`, `user_roles`,
+`user_webauthn_credentials`, `webauthn_challenges`,
 `iiko_roles_cache`, `iiko_schedule_types_cache`, `iiko_shift_mapping`, `iiko_shift_links`, `iiko_sync_log`.
 
 Схема iiko (`iiko_sync.initialize_schema`) и поля единого календаря (`calendar_feed.initialize_feed_schema`) создаются так же идемпотентно, но iiko-модуль остаётся выключен и не делает запросов к сети. Схема геймификации и оценок создаётся идемпотентно в `gamification.initialize_schema()`
@@ -121,7 +125,8 @@
 | Описание напитков | `drink_descriptions.py` + `/api/drink-descriptions*` + `drinks-view` (`app.js`: `openDrinks`/`loadDrinks`); публикация поста пишет `drink_published` в Единый центр, счётчик — бейдж `data-badge-module="drinks"` (гасится при открытии раздела) |
 | Тех. обслуживание | `maintenance.py` + `/api/maintenance/points\|equipment\|responsibles\|overview\|stock\|logs` + `maintenance-view` (табы «Обслуживание по точкам / Остатки / Журнал»); точки — глобальный `work_points` (своей таблицы нет); оборудование (установка + расходники) и ответственные («Заявка»/«Замена» на точку) правятся в `control-view` (`app.js`: `loadMaintenanceAdmin`/`renderMaintenanceEquipment`/`renderMaintenanceResponsibles`); запись о замене — точка + оборудование + запчасть + количество, остаток уменьшается; название запчасти ведёт в её страницу БЗ (`page_id`, `maintenancePartNameMarkup`); авто-задачи — `tasks.create_task` **лично ответственному** при `(due - today) <= SOON_DAYS` (замена) или остатке `<= min_stock` (заявка), дедуп по маркеру в `meta_info`, в описании `page_links.mention` |
 | Анонсы и push | `announcements.py`, `push.py` + `/api/announcements*` + `announcements-view` |
-| Единый центр уведомлений | `notification_registry.py` (реестр событий: модули `qc/shifts/tasks/kb/announcements/drinks/chat`, событие `drink_published`) + `notifications.py` (лента, настройки, `notify()`, `mark_read(module=…)`) + `/api/notifications*` в `app.py` + колокольчик/шторка в шапке (`app.js`: `loadNotifications`/`renderNotificationBadges`/`setupNotifications`) + бейджи `.nav-badge[data-badge-module]` + единая секция «Центр уведомлений и Push» в `profile-view` (push устройства, режим чата `#chat-notify-switch`, категории анонсов — дубль `#announcements-bell-panel`, тумблеры событий); точки отправки: `tasks.py`, `chat.py`, `knowledge_base.py`, `drink_descriptions.py`, оценки КК и анонсы/график — в `app.py` |
+| Единый центр уведомлений | `notification_registry.py` (реестр событий: модули `qc/shifts/tasks/kb/announcements/drinks/chat/team`, события `drink_published`/`registration_request`) + `notifications.py` (лента, настройки, `notify()`, `mark_read(module=…)`, `mark_entity_read_all`) + `/api/notifications*` в `app.py` + колокольчик/шторка в шапке (`app.js`: `loadNotifications`/`renderNotificationBadges`/`setupNotifications`) + бейджи `.nav-badge[data-badge-module]` + единая секция «Центр уведомлений и Push» в `profile-view` (push устройства, режим чата `#chat-notify-switch`, категории анонсов — дубль `#announcements-bell-panel`, тумблеры событий); точки отправки: `tasks.py`, `chat.py`, `knowledge_base.py`, `drink_descriptions.py`, `auth_flow.py`, оценки КК и анонсы/график — в `app.py` |
+| Саморегистрация, PIN и биометрия | `auth_flow.py` + `access_code.py` + `webauthn.py` + `static/auth.js` (`#auth-flow`, `#access-code-panel`) + модуль «Команда» (`team-view`, право `team_access` с уровня 3 для заявок/сотрудников/сброса кода уровней 0–3) |
 | Задачи (канбан) | `tasks.py` + `/api/tasks*` (доска/архив/категории, `assignee=all\|mine\|shared`, `category=none`) + `app.js`: `loadTasks`/`renderTasks`/`setupTasks` (drag&drop, drop-zone, Undo) + `tasks-view`; виджет «Мои задачи» на «Обзоре» (`GET /api/tasks/overview` + `loadTasksWidget`); авто-архив и срок хранения удалённых — настройки модуля `tasks` |
 | Модули и настройки сайта | `modules.py` (`permission` в записи модуля + `load_modules(engine, user)`) + `/api/modules*` + `control-view` |
 | Должности и уровни доступа | `access_roles.py` (`ACCESS_LEVELS` + `PERMISSIONS` + `role_access_config` + `user_roles`) + `GET/POST /api/roles`, `PATCH/DELETE /api/roles/{role_key}` + `control-view` → блок «Должности и допуски» (`app.js`: `loadRoles`/`renderRoleLevels`/`renderRolesList`/`openRoleDialog`/`deleteRole`/`setupRolesAdmin`); должности заводят руками, права — только по уровню (`allows`/`can`); у сотрудника их может быть несколько (`user_roles`): права = максимум, «основная» (самая высокая по уровню) остаётся в `users.role` для графика, нормо-часов, чата и push |
