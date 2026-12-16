@@ -2961,15 +2961,9 @@ function setView(name) {
   };
   // View Transitions и стекло конфликтуют: пока идёт переход (~0.26s), элементы с
   // backdrop-filter не могут семплировать реальный фон и рисуются без блюра — он
-  // «догружается» уже после завершения. В режиме стекла меняем раздел сразу.
-  const canTransition = typeof document.startViewTransition === 'function'
-    && !prefersReducedMotion()
-    && !glassEnabled();
-  if (canTransition) {
-    document.startViewTransition(apply);
-  } else {
-    apply();
-  }
+  // «догружается» уже после завершения. Поскольку Liquid Glass включён всегда,
+  // переключаем раздел сразу без startViewTransition.
+  apply();
   if (name === 'team') {
     loadUsers();
     if (Number(notificationsState.summary?.by_module?.team || 0) > 0) {
