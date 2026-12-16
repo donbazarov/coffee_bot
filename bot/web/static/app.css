@@ -916,8 +916,14 @@ body.shift-dragging .matrix-cell { cursor: grabbing; }
 .heading-with-icon .icon { width: 18px; height: 18px; color: var(--accent); }
 
 /* Категории листаются в одну строку — и на телефоне тоже, без переноса.
-   По краям контент «уходит в пустоту»: mask-image плавно растворяет чипы. */
-.chip-row { --chip-fade: 20px; display: flex; flex-wrap: nowrap; gap: 8px; margin: 0 0 16px; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--chip-fade), #000 calc(100% - var(--chip-fade)), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 var(--chip-fade), #000 calc(100% - var(--chip-fade)), transparent 100%); }
+   Адаптивный фейд (chip-fade.js): края уходят в прозрачность только с той
+   стороны, куда реально можно прокрутить; если все чипы влезают — маска снята. */
+@property --chip-edge-l { syntax: '<number>'; inherits: false; initial-value: 1; }
+@property --chip-edge-r { syntax: '<number>'; inherits: false; initial-value: 1; }
+.chip-row { --chip-fade: 20px; --chip-edge-l: 1; --chip-edge-r: 1; display: flex; flex-wrap: nowrap; gap: 8px; margin: 0 0 16px; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.chip-row.is-scrollable { -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, var(--chip-edge-l, 1)) 0, #000 var(--chip-fade), #000 calc(100% - var(--chip-fade)), rgba(0, 0, 0, var(--chip-edge-r, 1)) 100%); mask-image: linear-gradient(to right, rgba(0, 0, 0, var(--chip-edge-l, 1)) 0, #000 var(--chip-fade), #000 calc(100% - var(--chip-fade)), rgba(0, 0, 0, var(--chip-edge-r, 1)) 100%); transition: --chip-edge-l .18s ease, --chip-edge-r .18s ease; }
+.chip-row.has-fade-left { --chip-edge-l: 0; }
+.chip-row.has-fade-right { --chip-edge-r: 0; }
 .chip-row::-webkit-scrollbar { display: none; }
 /* Компактная таблетка фильтра — намеренное исключение из 44px правила. */
 .chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; padding: 6px 13px; border: 1px solid var(--lg-border); background: var(--lg-tile); color: var(--text-soft); font-size: var(--fs-2); white-space: nowrap; cursor: pointer; border-radius: var(--r-pill); transition: border-color .2s, color .2s, background-color .2s; }
@@ -2833,7 +2839,7 @@ body[data-authenticated="true"] { background-color: transparent; }
 /* --- Задачи: канбан-доска (спокойный редакционный стиль) ----------------- */
 .tasks-modes { display: flex; flex-wrap: wrap; gap: 10px; }
 .tasks-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.tasks-chips { margin: 0; flex: 1 1 auto; min-width: 0; -webkit-mask-image: linear-gradient(to right, transparent, #000 16px, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(to right, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
+.tasks-chips { --chip-fade: 16px; margin: 0; flex: 1 1 auto; min-width: 0; }
 .tasks-chips .chip { border-color: color-mix(in srgb, var(--task-color, var(--line)) 34%, var(--line)); color: color-mix(in srgb, var(--task-color, var(--muted)) 55%, var(--text)); }
 .tasks-chips .chip.is-selected { border-color: color-mix(in srgb, var(--task-color, var(--accent)) 70%, transparent); background: color-mix(in srgb, var(--task-color, var(--accent)) 16%, transparent); color: color-mix(in srgb, var(--task-color, var(--accent)) 80%, var(--text)); }
 .tasks-chips .chip b { margin-left: 4px; padding: 1px 5px; border: 1px solid color-mix(in srgb, var(--task-color, var(--line)) 30%, transparent); border-radius: 4px; color: color-mix(in srgb, var(--task-color, var(--muted)) 85%, var(--text)); font: 600 var(--fs-1) var(--mono); }

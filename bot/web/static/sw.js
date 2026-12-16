@@ -44,6 +44,7 @@ const SHELL = [
   `/static/kb-nav.js?v=${VERSION}`,
   `/static/app.js?v=${VERSION}`,
   `/static/glass-bg.js?v=${VERSION}`,
+  `/static/chip-fade.js?v=${VERSION}`,
   // Синхронизация с iiko: интерфейс панели управления. Файл небольшой, и без
   // него раздел в офлайне открывался бы пустым.
   `/static/iiko.js?v=${VERSION}`,

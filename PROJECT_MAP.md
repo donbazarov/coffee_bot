@@ -77,7 +77,7 @@
 | `static/auth.js` | экран входа и саморегистрации (`window.NeftAuth.setupLogin`), пошаговый ввод PIN и привязка/управление биометрией в профиле (`window.NeftAuth.setupProfileSecurity`) |
 | `static/app.css` | единая дизайн-система Liquid Glass (`docs/design-guidelines.md`), светлая/тёмная темы, акценты |
 | `static/chat.js` | логика чата |
-| `static/glass-bg.js`, `theme-boot.js`, `touch.js`, `pwa-install.js`, `sw.js` | фон, тема, тач, PWA |
+| `static/glass-bg.js`, `theme-boot.js`, `touch.js`, `chip-fade.js`, `pwa-install.js`, `sw.js` | фон, тема, тач, адаптивный фейд чипов, PWA |
 | `static/iiko.js` | интерфейс раздела «Синхронизация iiko» в панели управления (`window.NeftIiko`); грузится только при открытии раздела |
 | `static/analytics.js` | раздел «Аналитика» (дашборд наставника): вкладки «Команда и качество» и «Расчёт недостачи» (`window.NeftAnalytics`); логика вынесена из `app.js` |
 | `static/cabinet.js` | «Личный кабинет» (`window.NeftCabinet`: вкладки «Сводка» и «Настройки профиля», реестр `registerWidget`) и «Страница сотрудника» (`window.NeftEmployee`: ограниченный/полный просмотр коллег) |
