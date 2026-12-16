@@ -7,8 +7,7 @@
    вынесенные в самостоятельный модуль.
 
    Правила:
-     • рисуем ТОЛЬКО когда на <html> стоит data-glass="on" (галочка в ЛК);
-       переключение ловим через MutationObserver — без связки с app.js;
+     • рисуем ТОЛЬКО на авторизованном экране (`data-authenticated="true"`);
      • ~30 к/с на десктопе и ~20 к/с с меньшим разрешением на мобильных,
        пауза в свёрнутой вкладке, один статичный кадр при reduced-motion.
 
@@ -22,7 +21,6 @@
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const root = document.documentElement;
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   // Мобильные и узкие экраны: фон рисуем, но реже и в меньшем разрешении.
   // Полностью отключать нельзя — без него стекло выглядит плоским.
@@ -46,8 +44,7 @@
   let lastFrame = 0;
   const clockStart = performance.now();
 
-  const enabled = () => root.getAttribute('data-glass') === 'on'
-    && document.body.getAttribute('data-authenticated') === 'true';
+  const enabled = () => document.body.getAttribute('data-authenticated') === 'true';
 
   function resizeCanvas() {
     const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
@@ -137,9 +134,6 @@
     if (document.hidden) stop();
     else if (enabled() && !reduceMotion) start();
   });
-  // Реакция на галочку Liquid Glass в личном кабинете.
-  new MutationObserver(refresh).observe(root, { attributes: true, attributeFilter: ['data-glass'] });
-
   refresh();
 
   window.NeftGlassBg = { refresh };

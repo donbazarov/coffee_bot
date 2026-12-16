@@ -75,7 +75,7 @@
 | `static/kb-nav.js` | навигация БЗ (`window.NeftKbNav`): автогруппировка системных разделов, архив неактивных, теги раздела, «Свернуть всё» |
 | `static/app.js` | вся логика SPA (~8.5k строк): роутинг экранов, `api()`, фичи |
 | `static/auth.js` | экран входа и саморегистрации (`window.NeftAuth.setupLogin`), пошаговый ввод PIN и привязка/управление биометрией в профиле (`window.NeftAuth.setupProfileSecurity`) |
-| `static/app.css` | стили, включая тему Liquid Glass |
+| `static/app.css` | единая дизайн-система Liquid Glass (`docs/design-guidelines.md`), светлая/тёмная темы, акценты |
 | `static/chat.js` | логика чата |
 | `static/glass-bg.js`, `theme-boot.js`, `touch.js`, `pwa-install.js`, `sw.js` | фон, тема, тач, PWA |
 | `static/iiko.js` | интерфейс раздела «Синхронизация iiko» в панели управления (`window.NeftIiko`); грузится только при открытии раздела |
@@ -160,4 +160,4 @@
 - Офлайн-кэш модулей — `localStorage` с версионным ключом `neft-cache:v2:<name>`
   (`app.js`: `cacheKeyFor`/`syncCache`/`dropCorruptCache`/`purgeLegacyCache`).
 - Опциональные модули (`default_enabled: False`, напр. `iiko_sync`) создают схему идемпотентно, но до включения в панели не делают сетевых вызовов; их интерфейс живёт в панели управления, а не в отдельном экране.
-- Документация отдельных модулей — в `docs/` (`iiko-sync.md`, `editing-anchors.md`).
+- Документация проекта и модулей — в `docs/` (`design-guidelines.md`, `iiko-sync.md`, `editing-anchors.md`).

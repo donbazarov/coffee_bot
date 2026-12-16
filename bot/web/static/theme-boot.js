@@ -6,8 +6,7 @@
    инлайновый <script> в <head> заблокировался бы. Значения читаются из
    localStorage (устройство), по умолчанию — «как в системе».
 
-   Ключи: 'neft-theme' = system|light|dark, 'neft-accent' = #rrggbb,
-   'neft-glass' = 'true'|'false' (Liquid Glass включён, если значение не 'false').
+   Ключи: 'neft-theme' = system|light|dark, 'neft-accent' = #rrggbb.
    (В Релизе 2 те же ключи будут синхронизироваться с настройками аккаунта.)
    ========================================================================= */
 (function () {
@@ -16,7 +15,6 @@
   var root = document.documentElement;
   var THEME_KEY = 'neft-theme';
   var ACCENT_KEY = 'neft-accent';
-  var GLASS_KEY = 'neft-glass';
   var DEFAULT_ACCENT = '#f47369';
 
   function readStored(key) {
@@ -54,11 +52,8 @@
     root.style.setProperty('--accent-contrast', contrastOn(accent));
   }
 
-  /* Liquid Glass — основной вид оформления. Флаг ставим на <html> до первой
-     отрисовки, чтобы страница не мигала классической темой. Выключить его можно
-     только явно: галочка «Классическая тема» в личном кабинете пишет 'false'.
-     Настройка живёт на этом устройстве (localStorage), синхронизации нет. */
-  if (readStored(GLASS_KEY) !== 'false') root.setAttribute('data-glass', 'on');
+  /* Очищаем устаревший ключ переключателя темы после перехода на единый Liquid Glass. */
+  try { localStorage.removeItem('neft-glass'); } catch (error) {}
 
   /* Пока выбрано «как в системе» — следим за сменой темы ОС. */
   if (window.matchMedia) {

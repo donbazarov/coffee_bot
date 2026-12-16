@@ -39,8 +39,7 @@
   <script src="/static/analytics.js?v={{ static_version }}" defer></script>
   <script src="/static/cabinet.js?v={{ static_version }}" defer></script>
   <script src="/static/touch.js?v={{ static_version }}" defer></script>
-  {# Анимированный фон для режима Liquid Glass (масляные разводы). Рисует только
-     при data-glass="on"; обычный вид не трогает. #}
+  {# Анимированный фон Liquid Glass (масляные разводы). #}
   <script src="/static/glass-bg.js?v={{ static_version }}" defer></script>
   {# 3D-витрина наград: бандл model-viewer лежит локально (static/vendor).
      Внешний CDN не проходит по CSP `script-src 'self'` и не кешируется
@@ -48,8 +47,8 @@
   <script type="module" src="/static/vendor/model-viewer.min.js?v={{ static_version }}"></script>
 </head>
 <body data-authenticated="{{ 'true' if user else 'false' }}"{% if user %} data-access-level="{{ access_level }}" data-permissions="{{ permissions | tojson | forceescape }}" data-preview-level="{{ preview_level }}"{% endif %} data-user-id="{{ user.id if user else '' }}" data-user-name="{{ user.name if user else '' }}" data-role="{{ user.role if user else '' }}" data-role-label="{{ (user.role_title or user.role) if user else '' }}" data-csrf="{{ csrf_token }}" data-tg-pending="{{ 'true' if tg_pending else 'false' }}" data-pwa-launch="{{ 'true' if utm_source == 'pwa' else 'false' }}">
-  {# Фон Liquid Glass: canvas с разводами + виньетка. Видны только при
-     data-glass="on" (CSS); на мобильных рисуется реже и в меньшем разрешении. #}
+  {# Фон Liquid Glass: canvas с разводами + виньетка на авторизованных экранах;
+     на мобильных рисуется реже и в меньшем разрешении. #}
   <canvas id="glass-bg" aria-hidden="true"></canvas>
   <div class="glass-vignette" aria-hidden="true"></div>
   {# Инлайновый спрайт иконок: SVG с currentColor вместо эмодзи-символов. #}
@@ -112,8 +111,10 @@
     <symbol id="i-collapse-all" viewBox="0 0 24 24"><path d="M7 20l5-5 5 5"/><path d="M7 4l5 5 5-5"/></symbol>
     <symbol id="i-expand-all" viewBox="0 0 24 24"><path d="M7 15l5 5 5-5"/><path d="M7 9l5-5 5 5"/></symbol>
     <symbol id="i-fingerprint" viewBox="0 0 24 24"><path d="M12 10a2 2 0 0 0-2 2c0 1.4-.2 2.9-.7 4.2"/><path d="M14 13.1c0 2.4-.5 4.4-1.4 6.1"/><path d="M17.3 17.5c.4-1.3.7-2.8.7-4.5a6 6 0 0 0-12 0c0 1.3-.3 2.5-.8 3.6"/><path d="M7.5 18.8c.9-1.6 1.5-3.6 1.5-5.8a3 3 0 0 1 6 0v1"/><path d="M4.6 10.6A8 8 0 0 1 19.4 10"/><path d="M12 4.1A8 8 0 0 1 20 12c0 1.7-.2 3.4-.6 4.9"/></symbol>
+    <symbol id="i-coffee" viewBox="0 0 24 24"><path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9z"/><path d="M16 10h2a2.5 2.5 0 0 1 0 5h-2"/><path d="M7 5v1.5M10 4v2.5M13 5v1.5"/></symbol>
+    <symbol id="i-droplet" viewBox="0 0 24 24"><path d="M12 3.5C8.5 8 6 11.2 6 14.5a6 6 0 0 0 12 0C18 11.2 15.5 8 12 3.5z"/></symbol>
   </svg>
-  {# SVG-фильтры для Liquid Glass (экспериментальный стиль). Скрыты (0×0),
+  {# SVG-фильтры для Liquid Glass. Скрыты (0×0),
      инлайновые — проходят CSP без ослаблений. filter используется в
      backdrop-filter: url(#lg-refraction) — честное преломление краёв.
      feTurbulence даёт рельеф, feDisplacementMap искажает фон вдоль него,
@@ -492,7 +493,7 @@
         <div class="task-board" id="tasks-board">
           <section class="task-column" data-task-status="todo">
             <header class="task-column-head">
-              <div class="task-column-title"><span class="task-stage">ЭТАП 01</span><h3><i class="task-dot"></i>To Do</h3></div>
+              <div class="task-column-title"><span class="task-stage">ЭТАП 01</span><h3><i class="task-dot"></i>К выполнению</h3></div>
               <span class="task-count" data-task-count="todo">0</span>
             </header>
             <div class="task-list" data-task-drop="todo"></div>
@@ -821,18 +822,6 @@
             <strong>Акцентный цвет</strong>
             <small>Кнопки, ссылки и логотип следуют за акцентом.</small>
             <div class="accent-row" id="accent-row"></div>
-          </div>
-          {# Liquid Glass — основной вид оформления. Галочка возвращает
-             «классическую тему»; выбор хранится на этом устройстве
-             (localStorage), флаг ставит theme-boot.js до отрисовки. #}
-          <div class="appearance-group">
-            <label class="module-setting glass-setting">
-              <span>
-                <strong>Классическая тема</strong>
-                <small>Основной вид — Liquid Glass: панели и меню преломляют анимированный фон, у карточек и кнопок скруглённые углы. Включите галочку, чтобы вернуть прежнее плоское оформление. Настройка действует на этом устройстве.</small>
-              </span>
-              <input type="checkbox" id="classic-theme-toggle"><i></i>
-            </label>
           </div>
         </section>
         {# Единый центр уведомлений: одна панель на аккаунт и на это устройство —
@@ -1321,7 +1310,7 @@
     <div class="task-dropzone-inner" id="task-dropzone-inner">
       <span class="task-dropzone-icon"><svg class="task-trash-svg" viewBox="0 0 24 24" aria-hidden="true"><use class="task-trash-lid" href="#i-trash-lid"></use><use class="task-trash-body" href="#i-trash-body"></use></svg></span>
       <div class="task-dropzone-copy">
-        <span class="task-dropzone-kicker"><i class="task-dropzone-dot"></i>// DROP ZONE: УДАЛИТЬ ЗАДАЧУ //</span>
+        <span class="task-dropzone-kicker">УДАЛЕНИЕ ЗАДАЧИ</span>
         <strong id="task-dropzone-title">Перетащите задачу сюда для удаления</strong>
         <small>Отпустите для сброса</small>
       </div>

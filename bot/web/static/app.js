@@ -293,7 +293,7 @@ async function api(path, options = {}) {
 
 /* --- Развитие ---------------------------------------------------------- */
 
-const BRANCH_ICONS = { sensory: '☕', milk: '🥛', standards: '📋', team: '🤝' };
+const BRANCH_ICONS = { sensory: 'i-coffee', milk: 'i-droplet', standards: 'i-clipboard', team: 'i-team' };
 let developmentState = null;
 let evaluationPhotoUrl = null;
 /* Достижения: 3D-витрина медали (model-viewer) и сетка наград. */
@@ -314,7 +314,7 @@ function branchRow(branch) {
   return `
     <article class="branch-card${branch.kind === 'social' ? ' is-social' : ''}">
       <div class="branch-head">
-        <span class="branch-icon" aria-hidden="true">${BRANCH_ICONS[branch.code] || '◆'}</span>
+        <span class="branch-icon" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#${BRANCH_ICONS[branch.code] || 'i-spark'}"></use></svg></span>
         <div class="branch-copy">
           <strong>${escapeHtml(branch.name)}</strong>
           <span>${escapeHtml(branch.description)}</span>
@@ -3345,7 +3345,6 @@ const THEME_KEY = 'neft-theme';
 const ACCENT_KEY = 'neft-accent';
 const DEFAULT_ACCENT = '#f47369';
 const ACCENT_PRESETS = ['#f47369', '#f4a259', '#e9c46a', '#2a9d8f', '#4a7ede', '#9b6bd6'];
-const GLASS_KEY = 'neft-glass';
 
 /* Дефолтный акцент проекта: пока пользователь не выбрал свой, интерфейс
    следует за настройкой «Основное» (server: app.default_accent). */
@@ -3385,28 +3384,6 @@ function syncThemeColor() {
 function applyAccent(hex) {
   document.documentElement.style.setProperty('--accent', hex);
   document.documentElement.style.setProperty('--accent-contrast', contrastOn(hex));
-}
-
-/* Liquid Glass — основной вид интерфейса. Галочка в личном кабинете включает
-   «классическую тему» (стекло выключено); выбор живёт на этом устройстве
-   (localStorage 'neft-glass'), а флаг data-glass="on" до первой отрисовки
-   ставит theme-boot.js. Оформление — в CSS, фон — в static/glass-bg.js. */
-function glassEnabled() { return storedItem(GLASS_KEY) !== 'false'; }
-
-function applyGlassPreference(on) {
-  if (on) document.documentElement.setAttribute('data-glass', 'on');
-  else document.documentElement.removeAttribute('data-glass');
-}
-
-function setupGlass() {
-  const box = document.querySelector('#classic-theme-toggle');
-  if (box) {
-    box.checked = !glassEnabled();
-    box.addEventListener('change', () => {
-      applyGlassPreference(!box.checked);
-      storeItem(GLASS_KEY, box.checked ? 'false' : 'true');
-    });
-  }
 }
 
 function syncAppearanceControls() {
@@ -3486,7 +3463,6 @@ function setupAppearance() {
   }));
   renderAccentSwatches();
   syncAppearanceControls();
-  setupGlass();
 }
 
 /* --- «Основное»: бренд, дефолтный акцент и точки ------------------------- */
@@ -7448,7 +7424,7 @@ function drinkVoteBadge(desc) {
   const quizzes = desc.quizzes || [];
   if (!quizzes.length) return '';
   const pending = quizzes.filter((quiz) => !quiz.voted).length;
-  if (!pending) return '<span class="drink-vote-badge is-done">✓ Вы проголосовали</span>';
+  if (!pending) return '<span class="drink-vote-badge is-done"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg> Вы проголосовали</span>';
   return `<button class="drink-vote-badge is-pending" type="button" data-drink-vote-jump="${desc.id}">Голосовать: ${pending}</button>`;
 }
 
@@ -7540,7 +7516,7 @@ function drinkWidgetVote(desc) {
   const quizzes = desc.quizzes || [];
   if (!quizzes.length) return '';
   const pending = quizzes.filter((quiz) => !quiz.voted).length;
-  if (!pending) return '<span class="drinks-widget-vote is-done">✓ Проголосовали</span>';
+  if (!pending) return '<span class="drinks-widget-vote is-done"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg> Проголосовали</span>';
   return `<span class="drinks-widget-vote">Голосовать: ${pending}</span>`;
 }
 
@@ -8129,7 +8105,7 @@ function lockedMemeMarkup(entry) {
   const many = entry.count > 1 ? ` · ${entry.count} шт.` : '';
   return `
     <figure class="meme-card is-locked">
-      <div class="meme-lock" aria-hidden="true">🔒</div>
+      <div class="meme-lock" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg></div>
       <figcaption>
         <strong>Мемы скрыты</strong>
         <span>${escapeHtml(drinkPointLabel(entry.point))} · ${escapeHtml(formatDrinkDate(entry.created_at))}${many}</span>
@@ -8158,7 +8134,7 @@ function renderMemes() {
   if (count) {
     const parts = [];
     if (opened) parts.push(`ОТКРЫТО: ${opened}`);
-    if (lockedCount) parts.push(`🔒 СКРЫТО: ${lockedCount}`);
+    if (lockedCount) parts.push(`СКРЫТО: ${lockedCount}`);
     count.textContent = parts.join(' · ');
   }
   if (grid) {
@@ -8386,7 +8362,7 @@ function setupDrinks() {
 const CACHE_KEY_TASKS = cacheKeyFor('tasks');
 const TASK_STATUSES = ['todo', 'in_progress', 'done'];
 const TASK_STAGE = {
-  todo: { stage: 'ЭТАП 01', label: 'To Do', next: 'in_progress', prev: null },
+  todo: { stage: 'ЭТАП 01', label: 'К выполнению', next: 'in_progress', prev: null },
   in_progress: { stage: 'ЭТАП 02', label: 'В работе', next: 'done', prev: 'todo' },
   done: { stage: 'ЭТАП 03', label: 'Готово', next: null, prev: 'in_progress' },
 };
