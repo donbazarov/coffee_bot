@@ -531,21 +531,36 @@
         </div>
 
         <div class="maintenance-panel" data-maintenance-panel="overview">
-          <p class="settings-hint">Строки — оборудование и его расходники: список оборудования ведётся в панели управления, запчасти показываются только те, что использует установка. Срок замены считается по каждой установке отдельно.</p>
-          <div class="maintenance-summary" id="maintenance-summary"></div>
-          <div class="maintenance-legend">
-            <span><i class="maintenance-dot is-overdue"></i>Просрочено</span>
-            <span><i class="maintenance-dot is-soon"></i>Скоро</span>
-            <span><i class="maintenance-dot is-ok"></i>В порядке</span>
-            <span><i class="maintenance-dot is-new"></i>Не обслуживалось</span>
-            <span><i class="maintenance-dot is-none"></i>По мере износа</span>
+          <p class="settings-hint">Карточки — оборудование и его расходники: список оборудования ведётся в панели управления, запчасти показываются только те, что использует установка. Срок замены считается по каждой установке отдельно.</p>
+          <div class="maintenance-summary" id="maintenance-summary" role="group" aria-label="Фильтр по статусу"></div>
+          <div class="maintenance-filters" id="maintenance-overview-filters">
+            <div class="maintenance-filter-top">
+              <label class="kb-search maintenance-search" aria-label="Поиск по обслуживанию">
+                <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+                <input type="search" id="maintenance-overview-search" placeholder="Поиск по запчасти, модели, оборудованию…" autocomplete="off">
+              </label>
+              <select class="maintenance-select" id="maintenance-overview-equipment" aria-label="Фильтр по оборудованию" hidden></select>
+            </div>
+            <div class="chip-row" id="maintenance-overview-points" role="group" aria-label="Фильтр по точке" hidden></div>
+            <div class="chip-row" id="maintenance-overview-categories" role="group" aria-label="Фильтр по категории" hidden></div>
+            <div class="maintenance-filter-meta" id="maintenance-overview-meta" hidden></div>
           </div>
           <div class="maintenance-list" id="maintenance-overview-list"></div>
         </div>
 
         <div class="maintenance-panel" data-maintenance-panel="stock" hidden>
-          <p class="settings-hint">Колонки — активные точки из справочника «Основное». Прочерк означает, что остаток на точке не ведётся; нажмите на значение, чтобы задать его. При остатке ниже минимума автоматически создаётся задача ответственному за «Заявку».</p>
-          <div class="maintenance-stock-scroll" id="maintenance-stock-table"></div>
+          <p class="settings-hint">Плитки внутри карточки — активные точки из справочника «Основное». Прочерк означает, что остаток на точке не ведётся; нажмите на плитку, чтобы задать значение. При остатке ниже минимума автоматически создаётся задача ответственному за «Заявку».</p>
+          <div class="maintenance-filters" id="maintenance-stock-filters">
+            <div class="maintenance-filter-top">
+              <label class="kb-search maintenance-search" aria-label="Поиск по остаткам">
+                <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+                <input type="search" id="maintenance-stock-search" placeholder="Поиск по запчасти или модели…" autocomplete="off">
+              </label>
+            </div>
+            <div class="chip-row" id="maintenance-stock-chips" role="group" aria-label="Фильтры остатков" hidden></div>
+            <div class="maintenance-filter-meta" id="maintenance-stock-meta" hidden></div>
+          </div>
+          <div class="maintenance-stock-list" id="maintenance-stock-table"></div>
         </div>
 
         <div class="maintenance-panel" data-maintenance-panel="logs" hidden>
@@ -1540,7 +1555,7 @@
   <dialog class="user-dialog" id="room-dialog"><form id="room-form"><div class="dialog-top"><div><p class="eyebrow" id="room-dialog-kicker">НОВАЯ ТЕМА</p><h2 id="room-dialog-title">Тема общего чата</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><label>Название<input name="name" maxlength="60" required placeholder="Например: Смены и замены"></label><div class="appearance-group"><strong>Кто видит тему</strong><small>«Все сотрудники» — новые люди попадают автоматически. «Выбранные» — только отмеченные.</small><div class="theme-switch" role="group" aria-label="Доступ к теме" id="room-visibility"><button type="button" data-room-visibility="all">Все сотрудники</button><button type="button" data-room-visibility="selected">Выбранные</button></div></div><div class="room-members" id="room-members" hidden></div><p class="dialog-error" id="room-form-error" role="alert" hidden></p><div class="dialog-actions"><button class="button button-quiet dialog-close" type="button">Отмена</button><button class="button button-primary" type="submit">Сохранить</button></div></form></dialog>
   {% endif %}
   {% if 'maintenance' in allowed %}
-  <dialog class="user-dialog" id="maintenance-log-dialog"><form id="maintenance-log-form"><div class="dialog-top"><div><p class="eyebrow">ЖУРНАЛ ТО</p><h2 id="maintenance-log-title">Запись о замене</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><label>Точка<select name="point_code" id="maintenance-log-point" required></select></label><label>Оборудование<select name="equipment_id" id="maintenance-log-equipment" required></select></label><label>Запчасть<select name="part_id" id="maintenance-log-part" required></select></label><div class="time-fields"><label>Количество<input name="quantity" type="number" min="1" max="9999" step="1" value="1" inputmode="numeric" required></label><label>Дата замены<input name="replaced_at" type="date" required></label><label>Следующая замена <span class="optional">пусто — посчитаем</span><input name="next_due_date" type="date"></label></div><label>Комментарий <span class="optional">необязательно</span><textarea name="comment" rows="3" maxlength="1000" placeholder="Что заменили, что заметили"></textarea></label><p class="dialog-error" id="maintenance-log-error" role="alert" hidden></p><div class="dialog-actions"><button class="button button-quiet dialog-close" type="button">Отмена</button><button class="button button-primary" type="submit">Сохранить</button></div></form></dialog>
+  <dialog class="user-dialog" id="maintenance-log-dialog"><form id="maintenance-log-form"><div class="dialog-top"><div><p class="eyebrow">ЖУРНАЛ ТО</p><h2 id="maintenance-log-title">Запись о замене</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><label>Точка<select name="point_code" id="maintenance-log-point" required></select></label><label>Оборудование<select name="equipment_id" id="maintenance-log-equipment" required></select></label><label>Запчасть<select name="part_id" id="maintenance-log-part" required></select></label><div class="maintenance-log-fields"><label>Количество<input name="quantity" type="number" min="1" max="9999" step="1" value="1" inputmode="numeric" required></label><label>Дата замены<input name="replaced_at" type="date" required></label><label class="maintenance-log-due">Следующая замена <span class="optional">пусто — посчитаем</span><input name="next_due_date" type="date"></label></div><label>Комментарий <span class="optional">необязательно</span><textarea name="comment" rows="3" maxlength="1000" placeholder="Что заменили, что заметили"></textarea></label><p class="dialog-error" id="maintenance-log-error" role="alert" hidden></p><div class="dialog-actions"><button class="button button-quiet dialog-close" type="button">Отмена</button><button class="button button-primary" type="submit">Сохранить</button></div></form></dialog>
   <dialog class="user-dialog" id="maintenance-stock-dialog"><form id="maintenance-stock-form"><div class="dialog-top"><div><p class="eyebrow">ОСТАТОК</p><h2 id="maintenance-stock-title">Остаток на точке</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><input type="hidden" name="point_code"><input type="hidden" name="part_id"><label>Количество<input name="quantity" type="number" min="0" max="99999" step="1" inputmode="numeric" required></label><p class="dialog-error" id="maintenance-stock-error" role="alert" hidden></p><div class="dialog-actions"><button class="button button-quiet dialog-close" type="button">Отмена</button><button class="button button-primary" type="submit">Сохранить</button></div></form></dialog>
   <dialog class="user-dialog" id="maintenance-equipment-dialog"><form id="maintenance-equipment-form"><div class="dialog-top"><div><p class="eyebrow">ОБОРУДОВАНИЕ</p><h2 id="maintenance-equipment-title">Новое оборудование</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><label>Название<input name="name" maxlength="120" required placeholder="Например: Фильтр воды, пост 1"></label><label>Точка<select name="point_code" id="maintenance-equipment-point" required></select></label><div class="maintenance-parts-picker"><p class="kb-field-caption">Расходники <span class="optional">отметьте, что использует установка</span></p><div class="maintenance-parts-list" id="maintenance-equipment-parts"></div></div><label class="checkbox-row"><input name="is_active" type="checkbox" checked><span>Активно — показывать на дашборде</span></label><p class="dialog-error" id="maintenance-equipment-error" role="alert" hidden></p><div class="dialog-actions"><button class="button button-quiet dialog-close" type="button">Отмена</button><button class="button button-primary" type="submit">Сохранить</button></div></form></dialog>
 <dialog class="user-dialog" id="point-dialog"><form id="point-form">

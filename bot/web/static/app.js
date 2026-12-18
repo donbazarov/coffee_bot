@@ -9378,6 +9378,8 @@ const maintenanceState = {
   logs: [],
   stats: null,
   filter: 'all',
+  overviewFilter: { status: 'all', point: 'all', category: 'all', equipment: 'all', query: '' },
+  stockFilter: { lowOnly: false, category: 'all', query: '' },
   loading: false,
 };
 
@@ -9483,78 +9485,332 @@ function maintenancePartNameMarkup(name, pageId) {
   return `<a class="neft-page-link" href="${kbPageHref(id)}" data-kb-page="${id}"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>${label}</a>`;
 }
 
+function maintenanceCategoryKey(label) {
+  return label ? String(label) : '__none__';
+}
+
+function maintenanceCategoryColorStyle(color) {
+  return color ? ` style="--announcement-color:${escapeHtml(color)}"` : '';
+}
+
+function maintenanceCollectCategories(items) {
+  const map = new Map();
+  let hasUncategorized = false;
+  (items || []).forEach((item) => {
+    if (!item.category_label) {
+      hasUncategorized = true;
+      return;
+    }
+    const key = maintenanceCategoryKey(item.category_label);
+    if (!map.has(key)) {
+      map.set(key, { key, label: item.category_label, color: item.category_color || '' });
+    }
+  });
+  const list = Array.from(map.values());
+  if (list.length && hasUncategorized) {
+    list.push({ key: '__none__', label: 'Без категории', color: '' });
+  }
+  return list;
+}
+
+function maintenanceRenderCategoryChips(container, categories, activeKey, attrName) {
+  if (!container) return;
+  if (categories.length < 2) {
+    container.innerHTML = '';
+    container.hidden = true;
+    return;
+  }
+  container.hidden = false;
+  container.innerHTML = [
+    `<button class="chip ${activeKey === 'all' ? 'is-selected' : ''}" type="button" ${attrName}="all">Все категории</button>`,
+    ...categories.map((cat) => {
+      const dot = cat.color ? `<i class="maintenance-dot" style="background:${escapeHtml(cat.color)}" aria-hidden="true"></i>` : '';
+      return `<button class="chip ${activeKey === cat.key ? 'is-selected' : ''}" type="button" ${attrName}="${escapeHtml(cat.key)}">${dot}${escapeHtml(cat.label)}</button>`;
+    }),
+  ].join('');
+}
+
 function renderMaintenanceOverview() {
   const list = document.querySelector('#maintenance-overview-list');
   const summary = document.querySelector('#maintenance-summary');
+  const filtersBox = document.querySelector('#maintenance-overview-filters');
+  const pointsBox = document.querySelector('#maintenance-overview-points');
+  const catsBox = document.querySelector('#maintenance-overview-categories');
+  const eqSelect = document.querySelector('#maintenance-overview-equipment');
+  const metaBox = document.querySelector('#maintenance-overview-meta');
   if (!list || !summary) return;
   const data = maintenanceState.overview;
-  if (!data) { list.innerHTML = ''; summary.innerHTML = ''; return; }
-  const counts = data.counts || {};
-  summary.innerHTML = ['overdue', 'soon', 'ok', 'new', 'none'].map((status) => `
-    <div class="maintenance-card is-${status}">
-      <span class="maintenance-card-label"><i class="maintenance-dot is-${status}"></i>${maintenanceStatusLabel(status)}</span>
-      <strong>${Number(counts[status] || 0)}</strong>
-    </div>`).join('');
+  if (!data) {
+    list.innerHTML = '';
+    summary.innerHTML = '';
+    if (filtersBox) filtersBox.hidden = true;
+    return;
+  }
+
   const items = data.items || [];
   if (!items.length) {
+    summary.innerHTML = '';
+    if (filtersBox) filtersBox.hidden = true;
     list.innerHTML = '<p class="empty-state">Пока нечего обслуживать: заведите запчасти в Базе знаний (раздел «Оборудование») и привяжите их к установкам в панели управления, блок «Оборудование».</p>';
     return;
   }
-  const rows = items.map((item) => {
+  if (filtersBox) filtersBox.hidden = false;
+
+  const f = maintenanceState.overviewFilter;
+  const points = maintenanceState.points || [];
+  if (pointsBox) {
+    if (points.length > 1) {
+      pointsBox.hidden = false;
+      pointsBox.innerHTML = [
+        `<button class="chip ${f.point === 'all' ? 'is-selected' : ''}" type="button" data-maintenance-ov-point="all">Все точки</button>`,
+        ...points.map((pt) => `<button class="chip ${f.point === pt.code ? 'is-selected' : ''}" type="button" data-maintenance-ov-point="${escapeHtml(pt.code)}">${escapeHtml(pt.title_alias || pt.code)}</button>`),
+      ].join('');
+    } else {
+      pointsBox.innerHTML = '';
+      pointsBox.hidden = true;
+    }
+  }
+
+  const unitsMap = new Map();
+  const unitNameCounts = new Map();
+  items.forEach((item) => {
+    if (f.point !== 'all' && item.point_code !== f.point) return;
+    if (!item.equipment_id) return;
+    const key = String(item.equipment_id);
+    if (!unitsMap.has(key)) {
+      const name = item.equipment_name || `Оборудование #${key}`;
+      unitsMap.set(key, { id: key, name, pointName: item.point_name || '' });
+      unitNameCounts.set(name, (unitNameCounts.get(name) || 0) + 1);
+    }
+  });
+  if (f.equipment !== 'all' && !unitsMap.has(f.equipment)) {
+    f.equipment = 'all';
+  }
+  if (eqSelect) {
+    const units = Array.from(unitsMap.values());
+    if (units.length > 1) {
+      eqSelect.hidden = false;
+      eqSelect.innerHTML = [
+        '<option value="all">Всё оборудование</option>',
+        ...units.map((u) => {
+          const suffix = f.point === 'all' && (unitNameCounts.get(u.name) || 0) > 1 && u.pointName ? ` · ${u.pointName}` : '';
+          return `<option value="${escapeHtml(u.id)}">${escapeHtml(u.name + suffix)}</option>`;
+        }),
+      ].join('');
+      eqSelect.value = f.equipment;
+    } else {
+      eqSelect.innerHTML = '';
+      eqSelect.hidden = true;
+    }
+  }
+
+  const categories = maintenanceCollectCategories(items);
+  if (f.category !== 'all' && !categories.some((cat) => cat.key === f.category)) {
+    f.category = 'all';
+  }
+  maintenanceRenderCategoryChips(catsBox, categories, f.category, 'data-maintenance-ov-category');
+
+  const query = f.query.trim().toLowerCase();
+  const baseItems = items.filter((item) => {
+    if (f.point !== 'all' && item.point_code !== f.point) return false;
+    if (f.equipment !== 'all' && String(item.equipment_id) !== f.equipment) return false;
+    if (f.category !== 'all' && maintenanceCategoryKey(item.category_label) !== f.category) return false;
+    if (query) {
+      const haystack = [
+        item.name, item.model, item.article,
+        item.equipment_name, item.point_name, item.category_label,
+      ].filter(Boolean).join(' ').toLowerCase();
+      if (!haystack.includes(query)) return false;
+    }
+    return true;
+  });
+
+  const counts = { overdue: 0, soon: 0, ok: 0, new: 0, none: 0 };
+  baseItems.forEach((item) => {
+    if (Object.prototype.hasOwnProperty.call(counts, item.status)) counts[item.status] += 1;
+  });
+  summary.innerHTML = ['overdue', 'soon', 'ok', 'new', 'none'].map((status) => {
+    const active = f.status === status;
+    return `<button type="button" class="maintenance-card is-${status}${active ? ' is-selected' : ''}" data-maintenance-status-filter="${status}" aria-pressed="${active}">
+      <span class="maintenance-card-label"><i class="maintenance-dot is-${status}" aria-hidden="true"></i>${maintenanceStatusLabel(status)}</span>
+      <strong>${Number(counts[status] || 0)}</strong>
+    </button>`;
+  }).join('');
+
+  const visible = f.status === 'all' ? baseItems : baseItems.filter((item) => item.status === f.status);
+  const hasActiveFilter = f.status !== 'all' || f.point !== 'all' || f.category !== 'all' || f.equipment !== 'all' || Boolean(query);
+  if (metaBox) {
+    if (hasActiveFilter) {
+      metaBox.hidden = false;
+      metaBox.innerHTML = `<span>Показано ${visible.length} из ${items.length}</span><button class="text-button" type="button" data-maintenance-ov-reset>Сбросить фильтры</button>`;
+    } else {
+      metaBox.innerHTML = '';
+      metaBox.hidden = true;
+    }
+  }
+
+  if (!visible.length) {
+    list.innerHTML = '<div class="maintenance-empty"><p class="empty-state">По выбранным фильтрам ничего не найдено.</p><button class="button button-quiet" type="button" data-maintenance-ov-reset>Сбросить фильтры</button></div>';
+    return;
+  }
+
+  const canManage = maintenanceState.canManage;
+  const cards = visible.map((item) => {
     const due = item.next_due_date
       ? `${maintenanceDate(item.next_due_date)}${item.days_left != null ? `<small>${item.days_left < 0 ? `просрочено на ${Math.abs(item.days_left)} дн.` : item.days_left === 0 ? 'сегодня' : `через ${item.days_left} дн.`}</small>` : ''}`
       : '—';
-    return `<article class="maintenance-row is-${item.status}">
-      <span class="maintenance-part"><i class="category-swatch" style="--announcement-color:${escapeHtml(item.category_color || '#7b8794')}"></i><span><strong>${maintenancePartNameMarkup(item.name, item.page_id)}</strong>${item.model ? `<small>${escapeHtml(item.model)}</small>` : ''}</span></span>
-      <span>${escapeHtml(item.point_name)}</span>
-      <span class="maintenance-equipment">${item.equipment_name ? escapeHtml(item.equipment_name) : '—'}</span>
-      <span>${item.replacement_interval_days ? `каждые ${Number(item.replacement_interval_days)} дн.` : 'по износу'}</span>
-      <span>${maintenanceDate(item.last_replaced)}</span>
-      <span class="maintenance-due">${due}</span>
-      <span class="maintenance-badge is-${item.status}">${maintenanceStatusLabel(item.status)}</span>
+    return `<article class="maintenance-item-card is-${item.status}">
+      <div class="maintenance-item-head">
+        <span class="maintenance-part">
+          <i class="category-swatch"${maintenanceCategoryColorStyle(item.category_color)}></i>
+          <span>
+            <strong>${maintenancePartNameMarkup(item.name, item.page_id)}</strong>
+            ${item.model ? `<small>${escapeHtml(item.model)}</small>` : ''}
+          </span>
+        </span>
+        <span class="maintenance-badge is-${item.status}">${maintenanceStatusLabel(item.status)}</span>
+      </div>
+      <div class="maintenance-item-meta">
+        <span class="point-badge"${pointColorStyle(item.point_code)}>${escapeHtml(item.point_name)}</span>
+        ${item.equipment_name ? `<span class="maintenance-meta-tag">${escapeHtml(item.equipment_name)}</span>` : ''}
+        ${item.category_label ? `<span class="maintenance-meta-cat">${escapeHtml(item.category_label)}</span>` : ''}
+      </div>
+      <dl class="maintenance-item-facts">
+        <div class="maintenance-fact maintenance-fact-due is-${item.status}">
+          <dt>Следующая</dt>
+          <dd>${due}</dd>
+        </div>
+        <div class="maintenance-fact">
+          <dt>Последняя</dt>
+          <dd>${maintenanceDate(item.last_replaced)}</dd>
+        </div>
+        <div class="maintenance-fact">
+          <dt>Интервал</dt>
+          <dd>${item.replacement_interval_days ? `${Number(item.replacement_interval_days)} дн.` : 'по износу'}</dd>
+        </div>
+      </dl>
+      ${canManage ? `<div class="maintenance-item-foot"><button class="button button-quiet maintenance-item-action" type="button" data-maintenance-quick-log="${escapeHtml(item.point_code)}:${Number(item.equipment_id)}:${Number(item.part_id)}"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Записать замену</button></div>` : ''}
     </article>`;
   }).join('');
-  list.innerHTML = `<div class="maintenance-table" style="--maintenance-columns:minmax(180px,1.6fr) minmax(80px,.7fr) minmax(140px,1.2fr) minmax(110px,.9fr) minmax(120px,1fr) minmax(150px,1.2fr) minmax(110px,.8fr)">
-    <div class="maintenance-head"><span>Запчасть</span><span>Точка</span><span>Оборудование</span><span>Периодичность</span><span>Последняя замена</span><span>Следующая</span><span>Статус</span></div>
-    ${rows}
-  </div>`;
+  list.innerHTML = `<div class="maintenance-grid">${cards}</div>`;
 }
 
 function renderMaintenanceStock() {
   const box = document.querySelector('#maintenance-stock-table');
+  const filtersBox = document.querySelector('#maintenance-stock-filters');
+  const chipsBox = document.querySelector('#maintenance-stock-chips');
+  const metaBox = document.querySelector('#maintenance-stock-meta');
   if (!box) return;
   const data = maintenanceState.stock;
-  if (!data) { box.innerHTML = ''; return; }
+  if (!data) {
+    box.innerHTML = '';
+    if (filtersBox) filtersBox.hidden = true;
+    return;
+  }
   const points = data.points || [];
   const parts = data.parts || [];
   if (!points.length) {
+    if (filtersBox) filtersBox.hidden = true;
     box.innerHTML = '<p class="empty-state">Нет активных точек — заведите их в панели управления, вкладка «Основное».</p>';
     return;
   }
   if (!parts.length) {
+    if (filtersBox) filtersBox.hidden = true;
     box.innerHTML = '<p class="empty-state">Каталог пуст — заведите запчасти в разделе «Оборудование» БЗ.</p>';
     return;
   }
-  const canManage = maintenanceState.canManage;
-  const columns = `minmax(180px,1.7fr) 72px ${points.map(() => 'minmax(76px,1fr)').join(' ')}`;
-  const head = `<div class="maintenance-head"><span>Запчасть</span><span>Мин.</span>${points.map((item) => `<span>${escapeHtml(item.title_alias || item.code)}</span>`).join('')}</div>`;
-  const rows = parts.map((part) => {
+  if (filtersBox) filtersBox.hidden = false;
+
+  const isLowPart = (part) => {
     const quantities = part.quantities || {};
+    const min = Number(part.min_stock || 0);
+    return points.some((pt) => Object.prototype.hasOwnProperty.call(quantities, pt.code) && Number(quantities[pt.code]) < min);
+  };
+
+  const f = maintenanceState.stockFilter;
+  const categories = maintenanceCollectCategories(parts);
+  if (f.category !== 'all' && !categories.some((cat) => cat.key === f.category)) {
+    f.category = 'all';
+  }
+  const query = f.query.trim().toLowerCase();
+  const baseParts = parts.filter((part) => {
+    if (f.category !== 'all' && maintenanceCategoryKey(part.category_label) !== f.category) return false;
+    if (query) {
+      const haystack = [part.name, part.model, part.article, part.category_label]
+        .filter(Boolean).join(' ').toLowerCase();
+      if (!haystack.includes(query)) return false;
+    }
+    return true;
+  });
+
+  const lowCount = baseParts.filter(isLowPart).length;
+  const visible = f.lowOnly ? baseParts.filter(isLowPart) : baseParts;
+
+  if (chipsBox) {
+    const chips = [];
+    if (lowCount > 0 || f.lowOnly) {
+      chips.push(`<button class="chip maintenance-chip-low${f.lowOnly ? ' is-selected' : ''}" type="button" data-maintenance-stock-low aria-pressed="${f.lowOnly}">Ниже минимума · ${lowCount}</button>`);
+    }
+    if (categories.length >= 2) {
+      if (chips.length) chips.push('<span class="maintenance-chip-sep" aria-hidden="true"></span>');
+      chips.push(`<button class="chip ${f.category === 'all' ? 'is-selected' : ''}" type="button" data-maintenance-stock-category="all">Все категории</button>`);
+      categories.forEach((cat) => {
+        const dot = cat.color ? `<i class="maintenance-dot" style="background:${escapeHtml(cat.color)}" aria-hidden="true"></i>` : '';
+        chips.push(`<button class="chip ${f.category === cat.key ? 'is-selected' : ''}" type="button" data-maintenance-stock-category="${escapeHtml(cat.key)}">${dot}${escapeHtml(cat.label)}</button>`);
+      });
+    }
+    chipsBox.hidden = !chips.length;
+    chipsBox.innerHTML = chips.join('');
+  }
+
+  const hasActiveFilter = f.lowOnly || f.category !== 'all' || Boolean(query);
+  if (metaBox) {
+    if (hasActiveFilter) {
+      metaBox.hidden = false;
+      metaBox.innerHTML = `<span>Показано ${visible.length} из ${parts.length}</span><button class="text-button" type="button" data-maintenance-stock-reset>Сбросить фильтры</button>`;
+    } else {
+      metaBox.innerHTML = '';
+      metaBox.hidden = true;
+    }
+  }
+
+  if (!visible.length) {
+    box.innerHTML = '<div class="maintenance-empty"><p class="empty-state">По выбранным фильтрам ничего не найдено.</p><button class="button button-quiet" type="button" data-maintenance-stock-reset>Сбросить фильтры</button></div>';
+    return;
+  }
+
+  const canManage = maintenanceState.canManage;
+  const cards = visible.map((part) => {
+    const quantities = part.quantities || {};
+    const hasLow = isLowPart(part);
     const cells = points.map((point) => {
       const has = Object.prototype.hasOwnProperty.call(quantities, point.code);
       const value = has ? Number(quantities[point.code]) : null;
       const low = has && value < Number(part.min_stock || 0);
       const label = has ? String(value) : '—';
-      const cls = `maintenance-qty${low ? ' is-low' : ''}${has ? '' : ' is-empty'}`;
-      if (!canManage) return `<span class="${cls}">${label}</span>`;
-      return `<button class="${cls}" type="button" data-maintenance-stock="${part.part_id}:${escapeHtml(point.code)}" title="Изменить остаток">${label}</button>`;
+      const title = escapeHtml(point.title_alias || point.code);
+      const cls = `maintenance-qty-tile${low ? ' is-low' : ''}${has ? '' : ' is-empty'}`;
+      const inner = `<span class="maintenance-qty-point"><i class="point-swatch" aria-hidden="true"></i><span>${title}</span></span><strong class="maintenance-qty-val">${label}</strong>`;
+      if (!canManage) {
+        return `<div class="${cls} is-readonly"${pointColorStyle(point.code)}>${inner}</div>`;
+      }
+      return `<button class="${cls}" type="button" data-maintenance-stock="${part.part_id}:${escapeHtml(point.code)}"${pointColorStyle(point.code)} title="Изменить остаток: ${title}">${inner}</button>`;
     }).join('');
-    return `<article class="maintenance-row">
-      <span class="maintenance-part"><i class="category-swatch" style="--announcement-color:${escapeHtml(part.category_color || '#7b8794')}"></i><span><strong>${maintenancePartNameMarkup(part.name, part.page_id)}</strong>${part.model ? `<small>${escapeHtml(part.model)}</small>` : ''}</span></span>
-      <span>${Number(part.min_stock || 0)}</span>${cells}
+    return `<article class="maintenance-stock-card${hasLow ? ' is-low' : ''}">
+      <div class="maintenance-stock-head">
+        <span class="maintenance-part">
+          <i class="category-swatch"${maintenanceCategoryColorStyle(part.category_color)}></i>
+          <span>
+            <strong>${maintenancePartNameMarkup(part.name, part.page_id)}</strong>
+            ${part.model ? `<small>${escapeHtml(part.model)}</small>` : ''}
+          </span>
+        </span>
+        <span class="maintenance-min-badge">мин. ${Number(part.min_stock || 0)}</span>
+      </div>
+      <div class="maintenance-stock-points">${cells}</div>
     </article>`;
   }).join('');
-  box.innerHTML = `<div class="maintenance-table" style="--maintenance-columns:${columns}">${head}${rows}</div>`;
+  box.innerHTML = `<div class="maintenance-grid">${cards}</div>`;
 }
 
 function renderMaintenanceLogs() {
@@ -9608,7 +9864,7 @@ function maintenanceFormError(nodeId, message) {
   node.hidden = false;
 }
 
-async function openMaintenanceLogDialog() {
+async function openMaintenanceLogDialog(preset = null) {
   const dialog = document.querySelector('#maintenance-log-dialog');
   const form = document.querySelector('#maintenance-log-form');
   if (!dialog || !form) return;
@@ -9622,7 +9878,23 @@ async function openMaintenanceLogDialog() {
     if (!equipment.length) { showToast('Сначала заведите оборудование в панели управления'); return; }
     form.elements.point_code.innerHTML = points
       .map((item) => `<option value="${escapeHtml(item.code)}">${escapeHtml(item.title_alias || item.code)}</option>`).join('');
+    if (preset && typeof preset === 'object' && preset.point_code && points.some((pt) => pt.code === preset.point_code)) {
+      form.elements.point_code.value = preset.point_code;
+    }
     maintenanceFillEquipmentSelect(form, equipment);
+    if (preset && typeof preset === 'object' && preset.equipment_id) {
+      const eqValue = String(preset.equipment_id);
+      if (Array.from(form.elements.equipment_id.options).some((opt) => opt.value === eqValue)) {
+        form.elements.equipment_id.value = eqValue;
+        maintenanceFillPartSelect(form, equipment);
+      }
+    }
+    if (preset && typeof preset === 'object' && preset.part_id) {
+      const partValue = String(preset.part_id);
+      if (Array.from(form.elements.part_id.options).some((opt) => opt.value === partValue)) {
+        form.elements.part_id.value = partValue;
+      }
+    }
     form.elements.replaced_at.value = maintenanceToday();
     form.elements.quantity.value = '1';
     const error = document.querySelector('#maintenance-log-error');
@@ -9675,8 +9947,7 @@ async function submitMaintenanceLog(event) {
     showToast('Запись добавлена, остаток уменьшен');
     maintenanceState.overview = null;
     maintenanceState.stock = null;
-    if (maintenanceState.tab === 'logs') await loadMaintenance();
-    else maintenanceSetTab('logs');
+    await loadMaintenance();
   } catch (error) {
     maintenanceFormError('#maintenance-log-error', error.message);
   } finally {
@@ -9769,7 +10040,76 @@ function setupMaintenance() {
     maintenanceState.filter = chip.dataset.maintenanceFilter;
     renderMaintenanceLogs();
   });
-  bind('#maintenance-log-add', openMaintenanceLogDialog);
+  bind('#maintenance-summary', (event) => {
+    const card = event.target.closest('[data-maintenance-status-filter]');
+    if (!card) return;
+    const status = card.dataset.maintenanceStatusFilter;
+    maintenanceState.overviewFilter.status = maintenanceState.overviewFilter.status === status ? 'all' : status;
+    renderMaintenanceOverview();
+  });
+  bind('#maintenance-overview-points', (event) => {
+    const chip = event.target.closest('[data-maintenance-ov-point]');
+    if (!chip) return;
+    maintenanceState.overviewFilter.point = chip.dataset.maintenanceOvPoint;
+    renderMaintenanceOverview();
+  });
+  bind('#maintenance-overview-categories', (event) => {
+    const chip = event.target.closest('[data-maintenance-ov-category]');
+    if (!chip) return;
+    maintenanceState.overviewFilter.category = chip.dataset.maintenanceOvCategory;
+    renderMaintenanceOverview();
+  });
+  bind('#maintenance-overview-equipment', (event) => {
+    maintenanceState.overviewFilter.equipment = event.currentTarget.value || 'all';
+    renderMaintenanceOverview();
+  }, 'change');
+  bind('#maintenance-overview-search', (event) => {
+    maintenanceState.overviewFilter.query = event.currentTarget.value || '';
+    renderMaintenanceOverview();
+  }, 'input');
+  bind('#maintenance-stock-search', (event) => {
+    maintenanceState.stockFilter.query = event.currentTarget.value || '';
+    renderMaintenanceStock();
+  }, 'input');
+  bind('#maintenance-stock-chips', (event) => {
+    const lowChip = event.target.closest('[data-maintenance-stock-low]');
+    if (lowChip) {
+      maintenanceState.stockFilter.lowOnly = !maintenanceState.stockFilter.lowOnly;
+      renderMaintenanceStock();
+      return;
+    }
+    const catChip = event.target.closest('[data-maintenance-stock-category]');
+    if (catChip) {
+      maintenanceState.stockFilter.category = catChip.dataset.maintenanceStockCategory;
+      renderMaintenanceStock();
+    }
+  });
+  bind('#maintenance-view', (event) => {
+    if (event.target.closest('[data-maintenance-ov-reset]')) {
+      maintenanceState.overviewFilter = { status: 'all', point: 'all', category: 'all', equipment: 'all', query: '' };
+      const search = document.querySelector('#maintenance-overview-search');
+      if (search) search.value = '';
+      renderMaintenanceOverview();
+      return;
+    }
+    if (event.target.closest('[data-maintenance-stock-reset]')) {
+      maintenanceState.stockFilter = { lowOnly: false, category: 'all', query: '' };
+      const search = document.querySelector('#maintenance-stock-search');
+      if (search) search.value = '';
+      renderMaintenanceStock();
+      return;
+    }
+    const quick = event.target.closest('[data-maintenance-quick-log]');
+    if (quick) {
+      const [pointCode, eqId, partId] = String(quick.dataset.maintenanceQuickLog).split(':');
+      openMaintenanceLogDialog({
+        point_code: pointCode,
+        equipment_id: Number(eqId),
+        part_id: Number(partId),
+      });
+    }
+  });
+  bind('#maintenance-log-add', () => openMaintenanceLogDialog());
   bind('#maintenance-log-form', submitMaintenanceLog, 'submit');
   // Точка в записи замены пересобирает список оборудования, оборудование — запчасти.
   bind('#maintenance-log-point', () => maintenanceFillEquipmentSelect(
