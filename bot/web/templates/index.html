@@ -33,6 +33,7 @@
   <script src="/static/kb-nav.js?v={{ static_version }}" defer></script>
   <script src="/static/auth.js?v={{ static_version }}" defer></script>
   <script src="/static/calendar-day-view.js?v={{ static_version }}" defer></script>
+  <script src="/static/schedule-wishes.js?v={{ static_version }}" defer></script>
   <script src="/static/app.js?v={{ static_version }}" defer></script>
   <script src="/static/pwa-install.js?v={{ static_version }}" defer></script>
   <script src="/static/chat.js?v={{ static_version }}" defer></script>
@@ -670,8 +671,13 @@
               <button class="button button-quiet" id="matrix-zoom-fit" type="button" title="Показать весь месяц">Весь месяц</button>
               <button class="icon-button" id="matrix-zoom-in" type="button" aria-label="Приблизить" title="Приблизить"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></button>
             </div>
+            <button class="button button-quiet" id="edit-wishes-toggle" type="button">Пожелания</button>
             <button class="button button-primary" id="edit-swaps-toggle" type="button">Замены</button>
             <button class="button button-quiet" id="edit-schedule-toggle" type="button" hidden>Расписание</button>
+            <div class="matrix-wishes-tools" id="matrix-wishes-tools" hidden>
+              <button class="button button-quiet" id="wishes-discard" type="button">Отменить</button>
+              <button class="button button-primary" id="wishes-save" type="button" disabled>Сохранить пожелания</button>
+            </div>
             <div class="matrix-edit-tools" hidden>
             <div class="matrix-mode" role="group" aria-label="Режим ячеек"><button class="is-selected" type="button" data-matrix-mode="edit">Ячейка</button><button type="button" data-matrix-mode="select">Диапазон</button></div>
             <button class="button button-quiet" id="matrix-copy" type="button" disabled>Копировать</button>
@@ -685,6 +691,7 @@
           <span class="matrix-status" id="matrix-status" aria-live="polite">Режим просмотра</span>
         </div>
         <div class="matrix-templates" id="matrix-templates" hidden></div>
+        <div class="matrix-templates matrix-wishes-bar" id="matrix-wishes-bar" hidden></div>
         <div class="matrix-scroll"><table class="shift-matrix" id="calendar-grid" aria-label="Смены по сотрудникам и дням месяца"></table></div>
         <div class="daycal-shell" id="daycal-shell" hidden aria-live="polite"></div>
         <section class="panel swaps-panel"><div class="panel-heading"><div><p class="eyebrow">ИСТОРИЯ ПРАВОК</p><h3>Изменения графика</h3></div><span class="panel-index" id="history-count">0</span></div><div id="shift-history" class="swap-list"></div></section>
@@ -783,6 +790,38 @@
             </div>
           </form>
           <p class="account-note" id="workload-note" role="status"></p>
+        </section>
+        <section class="panel settings-panel" id="schedule-wishes-panel">
+          <div class="panel-heading"><div><p class="eyebrow">ГРАФИК / ПОЖЕЛАНИЯ</p><h3>Системные пожелания</h3></div></div>
+          <p class="settings-hint">Базовые пожелания по дням недели и личные ограничения. Они автоматически отображаются в графике, а конкретные даты можно переопределить в режиме «Пожелания».</p>
+          <form class="template-form wishes-form" id="schedule-wishes-form">
+            <div class="wishes-weekdays-list" id="wishes-weekdays-list"></div>
+            <div class="wishes-rules-list">
+              <label class="wishes-check-row">
+                <input type="checkbox" name="allow_morning_after_evening" checked>
+                <span>Можно ставить утро после вечера</span>
+              </label>
+              <label class="wishes-check-row">
+                <input type="checkbox" name="allow_morning_after_overlap" checked>
+                <span>Можно ставить утро после пересмена</span>
+              </label>
+              <div class="wishes-slider-field">
+                <div class="wishes-slider-head">
+                  <label for="wishes-consecutive-slider">Сколько смен можно ставить подряд</label>
+                  <output id="wishes-consecutive-value" for="wishes-consecutive-slider">∞ (без ограничений)</output>
+                </div>
+                <input type="range" id="wishes-consecutive-slider" name="max_consecutive_shifts" min="1" max="8" step="1" value="8">
+                <div class="wishes-slider-scale" aria-hidden="true">
+                  <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>∞</span>
+                </div>
+              </div>
+            </div>
+            <p class="template-form-error" id="wishes-form-error" role="alert" hidden></p>
+            <div class="template-form-actions">
+              <button class="button button-primary" id="wishes-submit" type="submit">Сохранить пожелания</button>
+            </div>
+          </form>
+          <p class="account-note" id="wishes-note" role="status"></p>
         </section>
         <section class="panel settings-panel" id="access-code-panel">
           <div class="panel-heading"><div><p class="eyebrow">ВХОД И БЕЗОПАСНОСТЬ</p><h3>Код доступа и биометрия</h3></div></div>
@@ -1626,6 +1665,8 @@
   {% endif %}
   <dialog class="user-dialog shift-dialog" id="shift-dialog"><form id="shift-form"><div class="dialog-top"><div><p class="eyebrow" id="shift-dialog-kicker">РАСПИСАНИЕ</p><h2 id="shift-dialog-title">Смена</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><label>Бариста<select name="user_id" id="shift-employee" required></select></label><label>Дата<input name="date" type="date" required></label><div class="time-fields"><label>Приход<input name="start_time" type="time" required></label><label>Уход<input name="end_time" type="time" required></label></div><fieldset class="point-picker"><legend>Точка</legend>{% for point in work_points %}<label class="point-option" style="--point-color:{{ point.color }}"><input type="radio" name="point" value="{{ point.code }}" required><span><i class="point-swatch" style="--point-color:{{ point.color }}"></i>{{ point.title_alias }}</span></label>{% endfor %}</fieldset><p class="dialog-error" id="shift-form-error" role="alert" hidden></p><div class="dialog-actions"><button class="button button-quiet" id="delete-shift-button" type="button">Выходной</button><button class="button button-quiet dialog-close" type="button">Отмена</button><button class="button button-primary" type="submit">Готово</button></div></form></dialog>
   <dialog class="user-dialog publish-dialog" id="publish-dialog"><form id="publish-form"><div class="dialog-top"><div><p class="eyebrow">ПУБЛИКАЦИЯ РАСПИСАНИЯ</p><h2>Диапазон снимков</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><div class="publish-presets"><button class="button button-quiet" type="button" data-publish-preset="first">1–15</button><button class="button button-quiet" type="button" data-publish-preset="second">15–конец месяца</button></div><div class="time-fields"><label>С какого числа<input name="publish_start" type="date" required></label><label>По какое число<input name="publish_end" type="date" required></label></div><p class="publish-preview" id="publish-preview" role="status"></p><p class="dialog-error" id="publish-form-error" role="alert" hidden></p><div class="dialog-actions"><button class="button button-quiet dialog-close" type="button">Отмена</button><button class="button button-primary" type="submit">Опубликовать</button></div></form></dialog>
+<dialog class="user-dialog wish-cell-dialog" id="wish-cell-dialog"><form id="wish-cell-form"><div class="dialog-top"><div><p class="eyebrow">ПОЖЕЛАНИЕ НА ДЕНЬ</p><h2 id="wish-cell-title">Дата</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><p class="settings-hint" id="wish-cell-source"></p><label>Время смены<select name="shift_kind"><option value="">Без разницы</option><option value="morning">Утро</option><option value="overlap">Пересмен</option><option value="evening">Вечер</option><option value="dayoff">Выходной</option></select></label><label>Точка<select name="point_code"></select></label><div class="dialog-actions"><button class="button button-quiet" id="wish-cell-reset" type="button">Как в профиле</button><button class="button button-quiet dialog-close" type="button">Отмена</button><button class="button button-primary" type="submit">Применить</button></div></form></dialog>
+<dialog class="user-dialog wish-warning-dialog" id="wish-warning-dialog"><div class="dialog-top"><div><p class="eyebrow">ПРОВЕРКА ПОЖЕЛАНИЙ</p><h2>Одна или несколько смен не соответствуют пожеланиям</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><p class="wish-warning-summary" id="wish-warning-summary"></p><div class="wish-warning-list" id="wish-warning-list"></div><div class="dialog-actions"><button class="button button-quiet dialog-close" id="wish-warning-cancel" type="button">Отменить</button><button class="button button-primary" id="wish-warning-confirm" type="button">Продолжить</button></div></dialog>
   <dialog class="user-dialog feed-dialog" id="feed-dialog"><div class="dialog-top"><div><p class="eyebrow">ЛИЧНЫЙ КАЛЕНДАРЬ</p><h2>Мой календарь</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><p class="settings-hint">Один календарь на всё: смены, анонсы с датой и задачи с дедлайном. Подпишитесь один раз — события будут обновляться сами.</p><div class="feed-actions"><a class="button button-primary" id="webcal-open" href="#">Подключить календарь</a><button class="button button-quiet" id="feed-copy" type="button">Копировать ссылку</button></div><p class="settings-hint">Напоминания перед событием — можно выбрать несколько:</p><div class="feed-reminders" id="feed-reminders" role="group" aria-label="Напоминания"></div><p class="feed-status" id="feed-status" role="status"></p></dialog>
   <dialog class="user-dialog drink-dialog" id="drink-dialog"><form id="drink-form"><div class="dialog-top"><div><p class="eyebrow">ОПИСАНИЕ СМЕНЫ</p><h2>Новое описание</h2></div><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div><div class="drink-shift" id="drink-shift" role="status">Определяем смену…</div><button class="text-button drink-manual-toggle" type="button" id="drink-manual-toggle" hidden>Выбрать вручную</button><div class="drink-partner-row" id="drink-partner-row" hidden><label>Точка<select id="drink-point"></select></label><label>Напарник <span class="optional">необязательно</span><select id="drink-partner"></select></label></div><button class="button button-quiet drink-paste" type="button" id="drink-paste"><svg class="icon" aria-hidden="true"><use href="#i-clipboard"></use></svg> Вставить текстом</button><div class="drink-items" id="drink-items"></div><button class="button button-quiet drink-add-milk" type="button" id="drink-add-milk"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg> Добавить молочный напиток</button><label>Заметка к посту <span class="optional">необязательно</span><textarea id="drink-note" maxlength="2000" rows="2" placeholder="Общие заметки по смене"></textarea></label><div class="drink-uploads"><div class="drink-upload-kind" data-upload-kind="latte_art"><p class="drink-upload-title">Фото латте-арта <span class="optional">отметьте автора каждого</span></p><div class="drink-upload-baristas" data-upload-baristas></div><div class="drink-photo-previews" data-previews="latte_art"></div></div><div class="drink-upload-kind" data-upload-kind="meme"><p class="drink-upload-title">Фото мема <span class="optional">отметьте автора каждого</span></p><div class="drink-upload-baristas" data-upload-baristas></div><div class="drink-photo-previews" data-previews="meme"></div></div></div><p class="dialog-error" id="drink-form-error" role="alert" hidden></p><div class="dialog-actions"><button class="button button-quiet dialog-close" type="button">Отмена</button><button class="button button-primary" id="drink-submit" type="submit">Опубликовать</button></div></form></dialog>
   <dialog class="media-viewer" id="media-viewer"><div class="media-viewer-bar"><span class="media-viewer-count" id="media-viewer-count" role="status"></span><div class="media-viewer-tools"><a class="button button-quiet media-viewer-open" id="media-viewer-open" href="#" target="_blank" rel="noopener">Открыть оригинал</a><button class="icon-button media-viewer-close" type="button" id="media-viewer-close" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div></div><div class="media-viewer-stage" id="media-viewer-stage"><img class="media-viewer-image" id="media-viewer-image" alt="Просмотр изображения"></div><p class="media-viewer-hint" id="media-viewer-hint">Двойной тап — зум · свайп — следующее фото</p></dialog>

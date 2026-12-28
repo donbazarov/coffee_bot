@@ -57,6 +57,8 @@ const SHELL = [
   `/static/maintenance.js?v=${VERSION}`,
   // Календарное представление графика (день / неделя / месяц) и фильтры по точкам.
   `/static/calendar-day-view.js?v=${VERSION}`,
+  // Пожелания сотрудников по графику (системные в профиле и локальные в матрице).
+  `/static/schedule-wishes.js?v=${VERSION}`,
   '/static/icons/logo.svg',
   // 3D-витрина наград: без бандла model-viewer и медали вкладка «Развитие»
   // в офлайне осталась бы с пустым местом вместо медали.

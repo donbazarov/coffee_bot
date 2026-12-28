@@ -800,6 +800,61 @@ body.shift-dragging .matrix-cell { cursor: grabbing; }
 .matrix-scroll.is-compact .matrix-shift-point { display: none; }
 .matrix-scroll:not(.is-compact) .matrix-shift-compact { display: none; }
 
+/* Пожелания сотрудников: профиль, режим пожеланий и проверка в «Расписании» */
+.matrix-wishes-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.matrix-wishes-tools[hidden] { display: none; }
+.matrix-wishes-bar { gap: 10px 14px; }
+.wishes-bar-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.wishes-chip { display: inline-flex; align-items: center; gap: 6px; cursor: grab; border-color: var(--line); background: var(--surface); color: var(--text-soft); }
+.wishes-chip:active { cursor: grabbing; }
+.wishes-chip:not(.is-point-chip) { border-color: var(--line); background: var(--surface); color: var(--text-soft); }
+.wishes-chip:not(.is-point-chip).is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.wishes-chip.is-point-chip.is-active { border-color: var(--point-color, var(--accent)); background: color-mix(in srgb, var(--point-color, var(--accent)) 28%, transparent); color: var(--text); }
+
+.matrix-cell.is-wish-cell { flex-direction: column; cursor: pointer; gap: 2px; }
+.matrix-cell.is-wish-cell.is-empty::after { content: ""; display: none; }
+.matrix-cell.is-wish-cell.is-default-wish { color: var(--dim); }
+.matrix-cell.is-wish-cell.is-system-wish { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.matrix-cell.is-wish-cell.is-system-wish.point-cell { background: color-mix(in srgb, var(--point-color, var(--muted)) 28%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--point-color, var(--muted)) 45%, transparent); }
+.matrix-cell.is-wish-cell.is-local-wish { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.matrix-cell.is-wish-cell.is-dayoff-wish { background: rgba(var(--hl), .06); color: var(--muted); }
+.matrix-cell.is-wish-drop-target { z-index: 2; outline: 2px dashed var(--accent); outline-offset: -3px; background: var(--accent-soft); }
+.matrix-wish-origin { position: absolute; right: 2px; bottom: 1px; color: var(--dim); font: 8px/1 var(--mono); text-transform: uppercase; pointer-events: none; }
+
+.matrix-cell-wish { display: block; max-width: 100%; overflow: hidden; padding: 1px 3px; border-radius: var(--r-badge); font: 500 9px/1.15 var(--mono); text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.matrix-cell-wish.is-on-shift { color: var(--text-soft); background: color-mix(in srgb, var(--surface-raised) 76%, transparent); }
+.matrix-cell-wish.is-on-empty { color: var(--muted); background: rgba(var(--hl), .05); }
+.matrix-cell.has-wish-violation { z-index: 1; box-shadow: inset 0 0 0 2px var(--danger-text) !important; background-image: linear-gradient(var(--danger-soft), var(--danger-soft)); }
+.matrix-cell.has-wish-violation .matrix-cell-wish.is-on-shift { color: var(--danger-text); }
+
+.wishes-form { display: grid; gap: var(--space-4); }
+.wishes-weekdays-list { display: grid; gap: var(--space-2); }
+.wishes-weekday-row { display: grid; grid-template-columns: 128px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--space-2); padding: 6px 10px; border: 1px solid var(--lg-border); border-radius: var(--r-tile); background: var(--lg-tile); }
+.wishes-weekday-name { color: var(--text-soft); font-size: var(--fs-2); font-weight: 500; }
+.wishes-rules-list { display: grid; gap: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.wishes-check-row { display: flex; align-items: center; gap: var(--space-2); color: var(--text-soft); font-size: var(--fs-3); cursor: pointer; }
+.wishes-check-row input[type="checkbox"] { width: 18px; height: 18px; min-height: 18px; accent-color: var(--accent); cursor: pointer; flex: 0 0 auto; }
+.wishes-slider-field { display: grid; gap: 6px; padding: var(--space-3); border: 1px solid var(--lg-border); border-radius: var(--r-tile); background: var(--lg-tile); }
+.wishes-slider-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.wishes-slider-head label { color: var(--text-soft); font-size: var(--fs-2); font-weight: 500; }
+.wishes-slider-head output { color: var(--accent); font: 600 var(--fs-2) var(--mono); font-variant-numeric: tabular-nums; }
+.wishes-slider-field input[type="range"] { width: 100%; min-height: 24px; padding: 0; border: 0; background: transparent; accent-color: var(--accent); cursor: pointer; }
+.wishes-slider-scale { display: flex; justify-content: space-between; color: var(--dim); font: var(--fs-1) var(--mono); font-variant-numeric: tabular-nums; }
+
+.wish-warning-summary { color: var(--muted); font-size: var(--fs-2); margin: 0 0 var(--space-3); }
+.wish-warning-list { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; padding-right: 2px; margin-bottom: var(--space-3); }
+.wish-warning-item { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--danger-line); border-radius: var(--r-control); background: var(--danger-soft); font-size: var(--fs-2); font-variant-numeric: tabular-nums; }
+.wish-warning-item strong { color: var(--text); font-weight: 600; }
+.wish-warning-item span { color: var(--danger-text); font-size: var(--fs-1); }
+.wish-warning-more { color: var(--muted); font: var(--fs-1) var(--mono); padding: 4px 2px; }
+
+@media (max-width: 760px) {
+  .wishes-weekday-row { grid-template-columns: 1fr 1fr; gap: 6px 8px; padding: 8px 10px; }
+  .wishes-weekday-name { grid-column: 1 / -1; font-size: var(--fs-2); }
+  .wishes-weekday-row select { font-size: 16px; min-height: 44px; }
+  .wishes-chip { min-height: 40px; }
+}
+
 /* Шаблоны смен в личном кабинете / панели управления */
 .template-list { display: grid; margin-bottom: 12px; }
 .template-list .empty-state { padding: 12px 0; }

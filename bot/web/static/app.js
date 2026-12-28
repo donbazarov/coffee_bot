@@ -1885,14 +1885,19 @@ function renderUpcoming(shifts) {
 function updateEditControls() {
   if (!editMode) activeTemplate = null;
   if (!editMode && shiftDrag) cancelShiftDrag();
+  const wishesActive = Boolean(window.NeftWishes?.isWishesMode?.());
   document.body.classList.toggle('calendar-editing', editMode);
+  const wishesEntry = document.querySelector('#edit-wishes-toggle');
   const swapsEntry = document.querySelector('#edit-swaps-toggle');
   const scheduleEntry = document.querySelector('#edit-schedule-toggle');
   // Правка графика: право «проведение замен» (уровень 1 и выше), «расписание» —
   // право «правка и публикация расписаний». Сервер тоже отклонит правки.
   const canEdit = can('swaps');
-  if (swapsEntry) swapsEntry.hidden = editMode || !canEdit;
-  if (scheduleEntry) scheduleEntry.hidden = editMode || !can('schedule_publish');
+  if (wishesEntry) wishesEntry.hidden = editMode || wishesActive;
+  if (swapsEntry) swapsEntry.hidden = editMode || wishesActive || !canEdit;
+  if (scheduleEntry) scheduleEntry.hidden = editMode || wishesActive || !can('schedule_publish');
+  const wishesTools = document.querySelector('#matrix-wishes-tools');
+  if (wishesTools) wishesTools.hidden = !wishesActive;
   const tools = document.querySelector('.matrix-edit-tools');
   if (tools) tools.hidden = !editMode;
   const hasChanges = matrixChanges.size > 0;
@@ -1904,7 +1909,7 @@ function updateEditControls() {
   // Публиковать можно и без правок — только снимки за выбранный диапазон.
   if (publishButton) { publishButton.hidden = editType !== 'schedule'; publishButton.disabled = !editMode; }
   const summary = document.querySelector('#matrix-status');
-  if (summary && !editMode) {
+  if (summary && !editMode && !wishesActive) {
     summary.textContent = window.NeftCalendarView?.getViewMode?.() === 'calendar'
       ? 'Зум: месяц / неделя / день'
       : 'Режим просмотра';
@@ -2107,9 +2112,20 @@ function historyEntryHtml(row) {
   return `<article class="history-row"><span class="history-change">${escapeHtml(describeChange(row))}</span><span class="history-actor">${actor}</span></article>`;
 }
 
-async function saveScheduleChanges(publish = true, period = null) {
+async function saveScheduleChanges(publish = true, period = null, forceWishes = false) {
   // Публикация возможна и без правок — тогда нужен только диапазон дат.
   if (!matrixChanges.size && !(publish && period)) return;
+  if (editType === 'schedule' && !forceWishes && window.NeftWishes && calendarState) {
+    const violations = window.NeftWishes.evaluateMonthViolations(calendarState, getEffectiveShift);
+    if (violations.size > 0) {
+      window.NeftWishes.confirmSaveWithViolations(
+        violations,
+        calendarState,
+        () => saveScheduleChanges(publish, period, true),
+      );
+      return;
+    }
+  }
   const operations = [...matrixChanges.entries()].map(([key, value]) => {
     const [userId, date] = key.split('|');
     return value ? { user_id: Number(userId), date, ...value } : { user_id: Number(userId), date, delete: true };
@@ -2664,8 +2680,16 @@ function setupChannelSettings() {
 }
 
 function renderCalendar(data) {
+  if (window.NeftWishes?.isWishesMode?.()) {
+    window.NeftWishes.renderWishesMatrix(data);
+    return;
+  }
   const grid = document.querySelector('#calendar-grid');
   if (!grid) return;
+  const showScheduleWishes = Boolean(editMode && editType === 'schedule' && window.NeftWishes);
+  const violationsMap = showScheduleWishes
+    ? window.NeftWishes.evaluateMonthViolations(data, getEffectiveShift)
+    : new Map();
   const scrollNode = matrixScroll();
   const previousScrollLeft = scrollNode ? scrollNode.scrollLeft : 0;
   document.querySelector('#calendar-month-title').textContent = `${monthNames[data.month - 1]} ${data.year}`;
@@ -2712,9 +2736,23 @@ function renderCalendar(data) {
       const shiftContents = shift
         ? `<span class="matrix-shift-time">${escapeHtml(shift.start)}–${escapeHtml(shift.end)}</span><span class="matrix-shift-compact">${escapeHtml(compactHour(shift.start))}</span><span class="matrix-shift-point">${escapeHtml(pointLabel(shift.point))}</span>${cellShifts.length > 1 ? `<span class="matrix-shift-extra">+${cellShifts.length - 1}</span>` : ''}`
         : '<span class="matrix-empty-mark">Вых</span>';
+      const cellWish = showScheduleWishes
+        ? window.NeftWishes.getEffectiveWishForUser(employee.id, cellDate)
+        : null;
+      const cellWishHtml = showScheduleWishes
+        ? window.NeftWishes.cellWishMarkup(cellWish, Boolean(shift))
+        : '';
+      const cellReasons = showScheduleWishes ? (violationsMap.get(changeKey) || []) : [];
+      const violationClass = cellReasons.length ? 'has-wish-violation' : '';
+      const titleParts = [];
+      if (cellWish && (cellWish.shift_kind || cellWish.point_code)) {
+        titleParts.push(`Пожелание: ${window.NeftWishes.wishText(cellWish, false)}`);
+      }
+      if (cellReasons.length) titleParts.push(`Нарушения: ${cellReasons.join('; ')}`);
+      const titleAttr = titleParts.length ? ` title="${escapeHtml(titleParts.join('\n'))}"` : '';
       const rowData = `data-cell-date="${cellDate}" data-employee-id="${employee.id}" ${editMode ? `data-matrix-cell data-matrix-row="${rowIndex}" data-matrix-col="${day - 1}"` : ''}`;
       const pendingClass = pending !== undefined ? 'is-pending' : '';
-      return `<td class="matrix-cell-wrap ${cellDate === today ? 'is-today' : ''}"><button type="button" class="matrix-cell ${shift ? 'has-shift' : 'is-empty'} ${pointClass} ${pendingClass} ${filteredOutClass}"${shift ? pointColorStyle(shift.point) : ''} ${editMode ? rowData : ''} data-cell-date="${cellDate}" data-employee-id="${employee.id}" data-shift-id="${shift?.id || ''}" aria-label="${escapeHtml(employee.name)}, ${day} ${monthNames[data.month - 1]}${shift ? `, ${shift.start}–${shift.end}, ${pointLabel(shift.point)}` : ', выходной'}">${shiftContents}</button></td>`;
+      return `<td class="matrix-cell-wrap ${cellDate === today ? 'is-today' : ''}"><button type="button" class="matrix-cell ${shift ? 'has-shift' : 'is-empty'} ${pointClass} ${pendingClass} ${violationClass} ${filteredOutClass}"${shift ? pointColorStyle(shift.point) : ''}${titleAttr} ${editMode ? rowData : ''} data-cell-date="${cellDate}" data-employee-id="${employee.id}" data-shift-id="${shift?.id || ''}" aria-label="${escapeHtml(employee.name)}, ${day} ${monthNames[data.month - 1]}${shift ? `, ${shift.start}–${shift.end}, ${pointLabel(shift.point)}` : ', выходной'}">${shiftContents}${cellWishHtml}</button></td>`;
     }).join('');
     return `<tr><th class="matrix-employee sticky-column"><button type="button" class="matrix-employee-btn employee-link" data-open-employee="${employee.id}" data-employee-from="calendar" aria-label="Открыть страницу сотрудника ${escapeHtml(employee.name)}"><span class="matrix-avatar">${avatarMarkup(employee.id, employee.avatar_rev, employee.name)}</span><span class="matrix-employee-name" title="${escapeHtml(employee.name)}">${escapeHtml(employee.name)}</span></button></th>${cells}</tr>`;
   }).join('');
@@ -2860,6 +2898,12 @@ async function loadCalendar() {
     calendarAutoScroll = true;
     renderCalendar(calendarState);
     syncCache(cacheKey, data);
+    if (window.NeftWishes?.isWishesMode?.()) {
+      await window.NeftWishes.loadLocalWishes(year, month);
+    } else if (editMode && editType === 'schedule') {
+      await window.NeftWishes?.loadTeamWishes(year, month);
+      if (calendarState) renderCalendar(calendarState);
+    }
     await loadShiftHistory();
   } catch (error) {
     if (error.isOffline) {
@@ -3602,6 +3646,7 @@ function refreshPointUi() {
   window.NeftAnalytics?.refreshPoints();
   window.NeftCabinet?.refreshPoints();
   window.NeftMaintenance?.refreshPoints();
+  window.NeftWishes?.refreshPoints?.();
   if (qualitySessionsState.items.length) renderQualitySessions();
 }
 
@@ -10168,7 +10213,7 @@ function setupDashboard() {
     setCalendarCursor: (date) => { calendarCursor = date; },
     loadCalendar,
     renderMatrix: () => { if (calendarState) renderCalendar(calendarState); },
-    isEditMode: () => editMode,
+    isEditMode: () => editMode || Boolean(window.NeftWishes?.isWishesMode?.()),
     getPendingChanges: () => matrixChanges,
     openShiftDialog,
     scrollMatrixToToday,
@@ -10179,11 +10224,33 @@ function setupDashboard() {
     syncCache,
     CACHE_KEY_CALENDAR,
   });
+  window.NeftWishes?.configure({
+    api,
+    escapeHtml,
+    avatarMarkup,
+    showToast,
+    can,
+    pointCode,
+    pointLabel,
+    pointColorStyle,
+    pointSwatch,
+    getPointsList: () => pointsState.list,
+    getShiftTemplates: () => shiftTemplates,
+    getCalendarState: () => calendarState,
+    renderCalendar: () => { if (calendarState) renderCalendar(calendarState); },
+    updateEditControls,
+    applyMatrixZoom,
+    scrollMatrixToToday,
+    monthNames,
+    weekdayNames,
+    localDateString,
+    displayDate,
+  });
   window.NeftCalendarView?.setScreenActive?.(activeViewName() === 'calendar');
   const startEditing = (type) => {
     // Правка графика доступна должностям с возможностью `schedule_edit` —
     // сравниваем числовой уровень с порогом справочника.
-    if (editMode || !can('swaps')) return;
+    if (editMode || window.NeftWishes?.isWishesMode?.() || !can('swaps')) return;
     if (window.NeftCalendarView?.getViewMode?.() === 'calendar') {
       window.NeftCalendarView.setViewMode('matrix');
     }
@@ -10194,6 +10261,11 @@ function setupDashboard() {
     document.querySelectorAll('[data-matrix-mode]').forEach((button) => button.classList.toggle('is-selected', button.dataset.matrixMode === matrixMode));
     renderCalendar(calendarState);
     updateEditControls();
+    if (type === 'schedule' && calendarState) {
+      window.NeftWishes?.loadTeamWishes(calendarState.year, calendarState.month, true).then(() => {
+        if (calendarState && editMode && editType === 'schedule') renderCalendar(calendarState);
+      });
+    }
     const status = document.querySelector('#matrix-status');
     if (status) status.textContent = type === 'schedule'
       ? 'Расписание: «Сохранить» — тихо, «Опубликовать» — снимки за период'

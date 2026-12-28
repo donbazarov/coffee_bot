@@ -72,6 +72,9 @@ _POINT_COLUMNS = (
     ("location_stock", "point_code"),
     ("maintenance_logs", "point_code"),
     ("maintenance_responsibles", "point_code"),
+    # Пожелания по графику: системные по дням недели и локальные по датам.
+    ("user_weekday_wishes", "point_code"),
+    ("user_date_wishes", "point_code"),
 )
 
 

@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from bot.config import BotConfig
 from bot.database.models import engine, init_db
-from bot.web import access_code, access_roles, analytics, announcements, auth_flow, avatars, cabinet, calendar_feed, chat, drink_descriptions, gamification, iiko_sync, knowledge_base, maintenance, modules, notification_registry, notifications, page_links, push, schedule_snapshot, stories_service, tasks, telegram_login, telegram_publish, webauthn, workload_service, work_points
+from bot.web import access_code, access_roles, analytics, announcements, auth_flow, avatars, cabinet, calendar_feed, chat, drink_descriptions, gamification, iiko_sync, knowledge_base, maintenance, modules, notification_registry, notifications, page_links, push, schedule_snapshot, schedule_wishes, stories_service, tasks, telegram_login, telegram_publish, webauthn, workload_service, work_points
 from bot.web.auth import COOKIE_NAME, SESSION_MAX_AGE, SESSION_RENEW_AFTER, create_session, read_session, register_or_find_telegram_user, verify_telegram_login
 from bot.web.deps import PREVIEW_COOKIE, PREVIEW_LEVEL, check_csrf as _check_csrf, require_csrf, require_permission, require_permission_csrf, require_user, session_user as _session_user
 from bot.web.calendar_service import (
@@ -129,6 +129,8 @@ app.include_router(iiko_sync.router)
 # Личный кабинет (bot/web/cabinet.py): история часов по месяцам и реестр
 # модульных виджетов.
 app.include_router(cabinet.router)
+# Пожелания сотрудников по графику (bot/web/schedule_wishes.py).
+app.include_router(schedule_wishes.router)
 # Саморегистрация, личные PIN-коды и биометрия (bot/web/auth_flow.py).
 app.include_router(auth_flow.router)
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
@@ -144,7 +146,7 @@ def _static_version() -> str:
     digest = hashlib.sha1()
     for name in (
         "fonts.css", "theme-boot.js", "app.css", "auth.js", "drafts.js", "rich-editor.js", "kb-nav.js", "app.js", "pwa-install.js",
-        "chat.js", "touch.js", "chip-fade.js", "sw.js", "login-wait.js", "iiko.js", "analytics.js", "cabinet.js", "maintenance.js", "calendar-day-view.js", "glass-bg.js",
+        "chat.js", "touch.js", "chip-fade.js", "sw.js", "login-wait.js", "iiko.js", "analytics.js", "cabinet.js", "maintenance.js", "calendar-day-view.js", "schedule-wishes.js", "glass-bg.js",
         "stories/app.js", "stories/styles.css",
         # 3D-модель медали и вендорный бандл model-viewer: имена файлов не
         # меняются при обновлении, а /static/**?v= кешируется на год — версия
@@ -222,6 +224,8 @@ def migrate_database():
     init_db()
     migrate_legacy_telegram_ids()
     initialize_calendar_schema(engine)
+    # Пожелания сотрудников по графику: системные правила/дни недели и локальные оверрайды.
+    schedule_wishes.initialize_schema(engine)
     # Единый календарь: поля пользователя (эпоха сброса ссылок, напоминания).
     calendar_feed.initialize_feed_schema(engine)
     # Синхронизация с iiko: колонки сотрудника и таблицы iiko_* создаются

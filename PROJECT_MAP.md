@@ -41,6 +41,7 @@
 | `modules.py` | реестр модулей: навигация, глобальные вкл/выкл, схемы настроек модулей |
 | `migrations.py` | легаси-миграции (например, `telegram_id`) |
 | `calendar_service.py` | график смен, шаблоны смен, активные бариста, настройки приложения |
+| `schedule_wishes.py` | системные (правила, дни недели) и локальные (по датам) пожелания по графику; роуты `/api/schedule-wishes/me\|local\|team` |
 | `calendar_feed.py` | единый личный ICS-фид (смены + анонсы + задачи, напоминания); роуты `/api/calendar/feed-link\|reset`, `/calendar/feed/{token}.ics`, `/api/announcements/feed-link`, `/announcements/feed/{token}.ics`, `/api/calendar/reminders` |
 | `cabinet.py` | личный кабинет и страницы сотрудников: история часов по месяцам (`hours_history`), реестр модульных виджетов-слотов (`register_widget`/`attach_provider`), роуты `/api/cabinet/overview\|hours\|widgets/{code}` и `/api/cabinet/employees/{user_id}/overview\|hours\|widgets/{code}` (уровень <3: текущий месяц без нормы/истории; уровень 3+ / `employee_profile_full`: полная) |
 | `workload_service.py` | нормо-часы и кадровая насыщенность («Расчёт часов») |
@@ -83,6 +84,7 @@
 | `static/cabinet.js` | «Личный кабинет» (`window.NeftCabinet`: вкладки «Сводка» и «Настройки профиля», реестр `registerWidget`) и «Страница сотрудника» (`window.NeftEmployee`: ограниченный/полный просмотр коллег) |
 | `static/maintenance.js` | модуль «Тех. обслуживание» (`window.NeftMaintenance`): карточки и фильтры обслуживания/остатков, журнал замен и блок оборудования/ответственных/категорий в панели управления; вынесен из `app.js` |
 | `static/calendar-day-view.js` | альтернативное календарное представление графика (`window.NeftCalendarView`): зум Месяц / Неделя / День, группировка смен по точкам и времени начала, анонсы (кроме `swap`/`schedule`) и общие фильтры по точкам |
+| `static/schedule-wishes.js` | пожелания по графику (`window.NeftWishes`): системные пожелания в профиле, режим локальных пожеланий с drag-and-drop/кистью, отображение и предупреждения в «Расписании» |
 | `static/stories/` | отдельная микро-SPA «Истории гостей» |
 | `static/vendor/` | Editor.js и model-viewer — **вендорные, не редактировать** |
 
@@ -103,7 +105,7 @@
 
 ## Ключевые сущности БД
 
-`users`, `shift_types`, `schedule`, `web_app_settings`, `menu_drinks`, `coffee_beans`,
+`users`, `shift_types`, `schedule`, `user_schedule_rules`, `user_weekday_wishes`, `user_date_wishes`, `web_app_settings`, `menu_drinks`, `coffee_beans`,
 `kb_pages`, `skill_branches`, `user_skills`, `xp_transactions`, `evaluations`,
 `achievements`, `announcements`, `task_categories`, `tasks`,
 `work_points`, `equipment_units`, `equipment_unit_parts`, `equipment_categories`,
@@ -120,7 +122,7 @@
 | Фича | Где искать |
 | --- | --- |
 | Контроль качества (оценки) | `gamification.py` (`evaluation_sessions` — scope по `employee_id`) + `@app.*("/api/evaluations*")` в `app.py` (sessions: уровень 2 и выше — вся команда, остальные — свои) + `app.js`: `renderQualitySessions` / `openSessionDetail` / `openQualityEditor` / `submitQualityEvaluation` / `deleteQualityEvaluation` + `quality-view` |
-| График смен | `calendar_service.py` + `announcements.py` (`list_for_calendar_period`) + `/api/calendar*`, `/api/shift-templates*` + `static/calendar-day-view.js` (`window.NeftCalendarView`: «По бариста» / «Календарь» день-неделя-месяц, фильтры по точкам) + `calendar-view` |
+| График смен | `calendar_service.py` + `schedule_wishes.py` + `announcements.py` (`list_for_calendar_period`) + `/api/calendar*`, `/api/schedule-wishes/*`, `/api/shift-templates*` + `static/calendar-day-view.js` + `static/schedule-wishes.js` + `calendar-view` |
 | Личный кабинет, история часов и страницы сотрудников | `cabinet.py` (`hours_history`, реестр слотов `register_widget`/`attach_provider`, право `employee_profile_full`) + `/api/cabinet/*` + `static/cabinet.js` + `profile-view` / `employee-view`; переходы из `team-view`, `calendar-view` и `chat-view` (`openEmployeeProfile`), с главной — `#overview-hours-history` |
 | Геймификация/ачивки | `gamification.py` + `/api/dashboard/me`, `/api/achievements/*` + `development-view`; базовая выдача XP при назначении должности — настройки `BASE_XP_*` модуля `development` (политика — `app.py::_grant_base_xp`) |
 | База знаний | `knowledge_base.py` + `/api/kb/*` + `kb-view`; системные разделы `beans`/`drinks`/`equipment` (последний — каталог запчастей для ТО) |
