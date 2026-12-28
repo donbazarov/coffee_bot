@@ -180,6 +180,12 @@ def _check_html_shell(client: TestClient) -> None:
     ):
         assert marker in html, f"Не найден маркер в HTML: {marker}"
 
+    # calendar-day-view.js должен подключаться ДО app.js, иначе setupDashboard()
+    # вызовет window.NeftCalendarView?.configure(...) до загрузки модуля.
+    assert html.index("calendar-day-view.js") < html.index("/static/app.js"), (
+        "calendar-day-view.js должен загружаться раньше /static/app.js"
+    )
+
     # Проверяем прямой вызов сервиса с пустым периодом.
     with engine.connect():
         empty_list = announcements.list_for_calendar_period(

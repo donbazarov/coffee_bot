@@ -182,6 +182,18 @@
     const container = document.querySelector('#calendar-point-filters');
     if (!container || !bridge) return;
     const points = bridge.getPointsList?.() || [];
+    if (!points.length) {
+      // До загрузки справочника точек не затираем чипы, уже отрендеренные Jinja.
+      const existing = container.querySelectorAll('[data-cal-point]');
+      if (existing.length) {
+        existing.forEach((btn) => {
+          const selected = btn.dataset.calPoint === state.pointFilter;
+          btn.classList.toggle('is-selected', selected);
+          btn.setAttribute('aria-pressed', String(selected));
+        });
+        return;
+      }
+    }
     if (state.pointFilter !== 'all' && !points.some((pt) => safePointCode(pt.code) === state.pointFilter)) {
       state.pointFilter = 'all';
     }
@@ -195,6 +207,11 @@
     }).join('');
     container.innerHTML = allBtn + pointBtns;
     window.NeftChipFade?.refresh?.();
+  }
+
+  function refreshPoints() {
+    renderPointFilters();
+    if (state.viewMode === 'calendar') render();
   }
 
   function setPointFilter(code) {
@@ -1043,7 +1060,7 @@
     setViewMode,
     getPointFilter,
     setPointFilter,
-    refreshPoints: renderPointFilters,
+    refreshPoints,
     onMonthData,
     invalidateCache,
     stepPeriod,
