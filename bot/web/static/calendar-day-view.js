@@ -1,14 +1,17 @@
 /* АЛЬТЕРНАТИВНОЕ КАЛЕНДАРНОЕ ПРЕДСТАВЛЕНИЕ ГРАФИКА («Календарь»).
  *
  * Показывает смены относительно дней (а не бариста) с масштабированием
- * между режимами: Месяц ↔ Неделя ↔ День (кнопки +/-, вкладки, Ctrl+wheel,
- * pinch-to-zoom на тач-экранах, клавиатура +/- и клик по дню).
+ * между режимами: Месяц ↔ Неделя ↔ День (плавающая кнопка режимов над доком,
+ * Ctrl+wheel, pinch-to-zoom на тач-экранах, клавиатура +/- и клик по дню).
  *
  * В ячейке дня:
  *   • анонсы из модуля «Анонсы» (кроме системных `swap` и `schedule`) —
  *     берут цвет своей категории;
  *   • сотрудники, сгруппированные по точкам и отсортированные по времени
- *     начала смены — берут цвет точки.
+ *     начала смены — берут цвет точки. В режиме «Месяц» показываются аватарки.
+ *
+ * Навигация по дням/неделям/месяцам поддерживает горизонтальный свайп
+ * с плавными CSS-анимациями перехода и зума.
  *
  * Фильтр по точкам (`#calendar-point-filters`) общий для обоих представлений
  * («По бариста» и «Календарь»).
@@ -24,8 +27,15 @@
   const WHEEL_THRESHOLD = 35;
   const PINCH_IN_RATIO = 1.25;
   const PINCH_OUT_RATIO = 0.78;
+  const SWIPE_EDGE_GUARD = 30;
+  const SWIPE_LOCK_PX = 12;
+  const SWIPE_DISTANCE_PX = 56;
+  const SWIPE_FLICK_PX = 32;
+  const SWIPE_FLICK_VELOCITY = 0.35;
+  const SWIPE_RESISTANCE = 0.42;
   const MOBILE_QUERY = '(max-width: 760px)';
-  const MONTH_CELL_MAX_ITEMS = 4;
+  const MONTH_MAX_AVATARS_MOBILE = 5;
+  const MONTH_MAX_AVATARS_DESKTOP = 12;
   const SHORT_MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
   const GENITIVE_MONTHS = [
     'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
@@ -46,10 +56,16 @@
     focusedDate: new Date(),
     monthCache: new Map(),
     inFlight: new Map(),
+    fabOpen: false,
+    screenActive: false,
+    pendingAnim: null,
+    animOrigin: '50% 50%',
     lastZoomAt: 0,
     wheelDelta: 0,
     pinchStartDist: 0,
     pinchAnchorDate: null,
+    pinchOrigin: '50% 50%',
+    suppressClickUntil: 0,
   };
 
   function safeStorageGet(key) {
@@ -106,10 +122,6 @@
     return addDays(date, -weekdayIndex(date));
   }
 
-  function compactTime(value) {
-    return String(value || '').replace(/^0/, '').slice(0, 5);
-  }
-
   function shiftDurationLabel(startStr, endStr) {
     const s = String(startStr || '').split(':').map(Number);
     const e = String(endStr || '').split(':').map(Number);
@@ -129,14 +141,6 @@
     return many;
   }
 
-  function formatShortEmployee(name) {
-    const text = String(name || '').trim();
-    if (!text) return '—';
-    const parts = text.split(/\s+/);
-    if (parts.length < 2) return text;
-    return `${parts[0]} ${parts[1].slice(0, 1)}.`;
-  }
-
   function monthName(index) {
     return bridge?.monthNames?.[index] || [
       'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
@@ -148,6 +152,16 @@
     const dx = touches[0].clientX - touches[1].clientX;
     const dy = touches[0].clientY - touches[1].clientY;
     return Math.hypot(dx, dy) || 1;
+  }
+
+  function computeOrigin(el, shell) {
+    if (!el || !shell) return '50% 50%';
+    const sr = shell.getBoundingClientRect();
+    const er = el.getBoundingClientRect();
+    if (!sr.width || !sr.height) return '50% 50%';
+    const x = Math.max(0, Math.min(100, ((er.left + er.width / 2 - sr.left) / sr.width) * 100));
+    const y = Math.max(0, Math.min(100, ((er.top + er.height / 2 - sr.top) / sr.height) * 100));
+    return `${x.toFixed(1)}% ${y.toFixed(1)}%`;
   }
 
   function pointOrderMap() {
@@ -216,7 +230,6 @@
 
   function setPointFilter(code) {
     const next = !code || code === 'all' ? 'all' : safePointCode(code);
-    // Повторный клик по активной точке сбрасывает фильтр на «Все точки».
     state.pointFilter = (next !== 'all' && state.pointFilter === next) ? 'all' : next;
     renderPointFilters();
     if (state.viewMode === 'calendar') {
@@ -237,7 +250,6 @@
     if (state.monthCache.has(key)) return Promise.resolve(state.monthCache.get(key));
     if (state.inFlight.has(key)) return state.inFlight.get(key);
 
-    // Попробуем мгновенно прочитать из общего офлайн-кэша.
     if (bridge?.readCache && bridge?.CACHE_KEY_CALENDAR) {
       try {
         const cached = bridge.readCache(`${bridge.CACHE_KEY_CALENDAR}:${year}-${month}`);
@@ -295,7 +307,6 @@
     const employeeById = new Map();
     (monthData?.employees || []).forEach((emp) => employeeById.set(Number(emp.id), emp));
 
-    // Базовые смены дня.
     const byEmployee = new Map();
     (monthData?.shifts || []).forEach((shift) => {
       if (shift.date !== isoDate) return;
@@ -312,7 +323,6 @@
       }
     });
 
-    // Накладываем несохранённые черновики из режима правок (если есть).
     if (pendingChanges && pendingChanges.size > 0) {
       pendingChanges.forEach((value, key) => {
         const sep = key.indexOf('|');
@@ -341,7 +351,6 @@
       });
     }
 
-    // Фильтр по точке.
     const shifts = [];
     byEmployee.forEach((shift) => {
       const code = safePointCode(shift.point);
@@ -349,7 +358,6 @@
       shifts.push({ ...shift, pointCode: code });
     });
 
-    // Группировка по точкам в порядке справочника `work_points`.
     const orderMap = pointOrderMap();
     const groupsMap = new Map();
     shifts.forEach((shift) => {
@@ -381,7 +389,6 @@
         return a.label.localeCompare(b.label, 'ru');
       });
 
-    // Анонсы дня (без системных `swap` и `schedule`).
     const announcements = (monthData?.announcements || [])
       .filter((ann) => ann && ann.date === isoDate && !EXCLUDED_CATEGORIES.has(ann.category));
 
@@ -392,7 +399,7 @@
     };
   }
 
-  /* --- Рендер элементов ------------------------------------------------- */
+  /* --- Рендер элементов и обёртки анимации ------------------------------ */
 
   function announcementIcon(ann) {
     return `<svg class="icon daycal-item-icon" aria-hidden="true"><use href="#${ann.pinned ? 'i-pin' : 'i-bell'}"></use></svg>`;
@@ -402,19 +409,32 @@
     return color ? ` style="--item-color:${escapeHtml(color)}"` : '';
   }
 
-  function renderCompactAnnouncement(ann) {
-    const titleText = `${ann.category_label || ann.category}${ann.time ? ` · ${ann.time}` : ''}: ${ann.title}`;
-    return `<button type="button" class="daycal-item is-announcement"${styleVar(ann.color)} data-open-announcement="${ann.id}" title="${escapeHtml(titleText)}">${announcementIcon(ann)}${ann.time ? `<span class="daycal-item-time">${escapeHtml(compactTime(ann.time))}</span>` : ''}<span class="daycal-item-text">${escapeHtml(ann.title)}</span></button>`;
+  function avatarInner(shift) {
+    return bridge?.avatarMarkup
+      ? bridge.avatarMarkup(shift.employee_id, shift.avatar_rev, shift.employee)
+      : escapeHtml((shift.employee || '?').slice(0, 1).toUpperCase());
   }
 
-  function renderCompactShift(shift, color) {
-    const fullTip = `${shift.employee} · ${shift.start}–${shift.end} · ${safePointLabel(shift.pointCode)}`;
+  function wrapStage(html) {
+    const anim = state.pendingAnim;
+    const origin = state.animOrigin || '50% 50%';
+    state.pendingAnim = null;
+    state.animOrigin = '50% 50%';
+    const animClass = anim ? ` is-anim-${anim}` : '';
+    const originStyle = (anim === 'zoom-in' || anim === 'zoom-out')
+      ? ` style="transform-origin:${escapeHtml(origin)}"`
+      : '';
+    return `<div class="daycal-stage${animClass}"${originStyle}>${html}</div>`;
+  }
+
+  /* --- Режим «Месяц» (аватарки по точкам + метки анонсов) --------------- */
+
+  function renderMonthAvatar(shift, color) {
+    const tip = `${shift.employee} · ${shift.start}–${shift.end} · ${safePointLabel(shift.pointCode)}`;
     const ownClass = shift.own ? ' is-own' : '';
     const pendingClass = shift.isPending ? ' is-pending' : '';
-    return `<button type="button" class="daycal-item is-shift${ownClass}${pendingClass}"${styleVar(color)} data-open-employee="${shift.employee_id || ''}" data-cal-shift-date="${shift.date}" title="${escapeHtml(fullTip)}"><span class="daycal-item-time">${escapeHtml(compactTime(shift.start))}</span><span class="daycal-item-text">${escapeHtml(formatShortEmployee(shift.employee))}</span></button>`;
+    return `<button type="button" class="daycal-month-avatar${ownClass}${pendingClass}"${styleVar(color)} data-open-employee="${shift.employee_id || ''}" data-cal-shift-date="${shift.date}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${avatarInner(shift)}</button>`;
   }
-
-  /* --- Режим «Месяц» ---------------------------------------------------- */
 
   function renderMonthView(shell) {
     const year = state.focusedDate.getFullYear();
@@ -427,6 +447,7 @@
     const todayIso = toIsoDate(new Date());
     const focusedIso = toIsoDate(state.focusedDate);
     const compactMobile = isMobile();
+    const maxAvatars = compactMobile ? MONTH_MAX_AVATARS_MOBILE : MONTH_MAX_AVATARS_DESKTOP;
 
     const dates = [];
     for (let i = 0; i < totalCells; i += 1) dates.push(addDays(gridStart, i));
@@ -464,30 +485,45 @@
         ? `<span class="daycal-cell-count" title="Смен: ${totalShifts}">${totalShifts}</span>`
         : '';
 
-      let bodyHtml = '';
-      if (compactMobile) {
-        // Компактная сетка на телефоне: максимум 4 пилюли + индикатор «+N».
-        const flat = [];
-        announcements.forEach((ann) => flat.push({ kind: 'ann', html: renderCompactAnnouncement(ann) }));
-        pointGroups.forEach((group) => {
-          group.shifts.forEach((shift) => flat.push({ kind: 'shift', html: renderCompactShift(shift, group.color) }));
-        });
-        const shown = flat.slice(0, MONTH_CELL_MAX_ITEMS).map((item) => item.html).join('');
-        const extra = flat.length > MONTH_CELL_MAX_ITEMS
-          ? `<span class="daycal-more">+${flat.length - MONTH_CELL_MAX_ITEMS}</span>`
-          : '';
-        bodyHtml = shown + extra;
-      } else {
-        const annHtml = announcements.map(renderCompactAnnouncement).join('');
-        const showGroupLabels = pointGroups.length > 1;
-        const groupsHtml = pointGroups.map((group) => {
-          const label = showGroupLabels
-            ? `<div class="daycal-cluster-label"${group.color ? ` style="--point-color:${escapeHtml(group.color)}"` : ''}><i class="point-swatch"${group.color ? ` style="--point-color:${escapeHtml(group.color)}"` : ''} aria-hidden="true"></i><span>${escapeHtml(group.label)}</span></div>`
-            : '';
-          return `<div class="daycal-point-cluster">${label}${group.shifts.map((s) => renderCompactShift(s, group.color)).join('')}</div>`;
-        }).join('');
-        bodyHtml = annHtml + groupsHtml;
+      // Анонсы: на десктопе компактная строка, на телефоне цветные точки/пилюли.
+      let annHtml = '';
+      if (announcements.length) {
+        if (compactMobile) {
+          const dots = announcements.slice(0, 3).map((ann) => {
+            const titleText = `${ann.category_label || ann.category}${ann.time ? ` · ${ann.time}` : ''}: ${ann.title}`;
+            return `<span class="daycal-month-ann-dot"${styleVar(ann.color)} title="${escapeHtml(titleText)}"></span>`;
+          }).join('');
+          annHtml = `<div class="daycal-month-ann-dots" aria-label="Анонсов: ${announcements.length}">${dots}</div>`;
+        } else {
+          const items = announcements.slice(0, 2).map((ann) => {
+            const titleText = `${ann.category_label || ann.category}${ann.time ? ` · ${ann.time}` : ''}: ${ann.title}`;
+            return `<button type="button" class="daycal-month-ann"${styleVar(ann.color)} data-open-announcement="${ann.id}" title="${escapeHtml(titleText)}">${announcementIcon(ann)}<span>${escapeHtml(ann.title)}</span></button>`;
+          }).join('');
+          const moreAnns = announcements.length > 2 ? `<span class="daycal-month-ann-more">+${announcements.length - 2}</span>` : '';
+          annHtml = `<div class="daycal-month-anns">${items}${moreAnns}</div>`;
+        }
       }
+
+      // Аватарки сотрудников, сгруппированные по точкам и в порядке времени начала смены.
+      let remaining = maxAvatars;
+      let shownCount = 0;
+      const groupHtmlParts = [];
+      pointGroups.forEach((group) => {
+        if (remaining <= 0) return;
+        const slice = group.shifts.slice(0, remaining);
+        if (!slice.length) return;
+        remaining -= slice.length;
+        shownCount += slice.length;
+        const ptStyle = group.color ? ` style="--point-color:${escapeHtml(group.color)}"` : '';
+        groupHtmlParts.push(
+          `<div class="daycal-avatar-group"${ptStyle} title="${escapeHtml(group.label)} (${group.shifts.length})">${slice.map((s) => renderMonthAvatar(s, group.color)).join('')}</div>`
+        );
+      });
+      const hiddenCount = totalShifts - shownCount;
+      const moreHtml = hiddenCount > 0 ? `<span class="daycal-avatar-more" title="Ещё сотрудников: ${hiddenCount}">+${hiddenCount}</span>` : '';
+      const avatarsHtml = groupHtmlParts.length
+        ? `<div class="daycal-avatar-groups">${groupHtmlParts.join('')}${moreHtml}</div>`
+        : '';
 
       const ariaLabel = `${d.getDate()} ${GENITIVE_MONTHS[d.getMonth()]}, смен: ${totalShifts}${announcements.length ? `, анонсов: ${announcements.length}` : ''}`;
       return `<article class="${dayClasses}" data-cal-date="${iso}" aria-label="${escapeHtml(ariaLabel)}">
@@ -495,14 +531,14 @@
           <span class="daycal-cell-num">${d.getDate()}</span>
           ${countBadge}
         </button>
-        <div class="daycal-cell-body">${bodyHtml}</div>
+        <div class="daycal-cell-body">${annHtml}${avatarsHtml}</div>
       </article>`;
     }).join('');
 
-    shell.innerHTML = `<div class="daycal-month-grid" role="grid" aria-label="Календарь на ${escapeHtml(monthName(month))} ${year}">
+    shell.innerHTML = wrapStage(`<div class="daycal-month-grid" role="grid" aria-label="Календарь на ${escapeHtml(monthName(month))} ${year}">
       ${weekdays}
       ${cellsHtml}
-    </div>`;
+    </div>`);
 
     const summary = document.querySelector('#matrix-summary');
     if (summary) {
@@ -580,7 +616,7 @@
       </article>`;
     }).join('');
 
-    shell.innerHTML = `<div class="daycal-week-grid">${colsHtml}</div>`;
+    shell.innerHTML = wrapStage(`<div class="daycal-week-grid">${colsHtml}</div>`);
 
     const first = dates[0];
     const last = dates[6];
@@ -657,12 +693,11 @@
             ${pointGroups.map((group) => {
               const ptStyle = group.color ? ` style="--point-color:${escapeHtml(group.color)}"` : '';
               const rowsHtml = group.shifts.map((shift) => {
-                const avatar = bridge?.avatarMarkup ? bridge.avatarMarkup(shift.employee_id, shift.avatar_rev, shift.employee) : escapeHtml((shift.employee || '?').slice(0, 1).toUpperCase());
                 const dur = shiftDurationLabel(shift.start, shift.end);
                 const ownClass = shift.own ? ' is-own' : '';
                 const pendingClass = shift.isPending ? ' is-pending' : '';
                 return `<button type="button" class="daycal-shift-row${ownClass}${pendingClass}" data-open-employee="${shift.employee_id || ''}" data-cal-shift-date="${shift.date}">
-                  <span class="daycal-shift-avatar">${avatar}</span>
+                  <span class="daycal-shift-avatar">${avatarInner(shift)}</span>
                   <span class="daycal-shift-main">
                     <strong>${escapeHtml(shift.employee)}${shift.own ? '<span class="daycal-own-badge">Вы</span>' : ''}</strong>
                     <small>${shift.isPending ? 'Черновик · ' : ''}${escapeHtml(group.label)}</small>
@@ -692,7 +727,7 @@
       ? `<p class="empty-state">На ${d.getDate()} ${GENITIVE_MONTHS[d.getMonth()]} смен и анонсов нет</p>`
       : '';
 
-    shell.innerHTML = `<div class="daycal-day-layout" data-cal-date="${iso}">
+    shell.innerHTML = wrapStage(`<div class="daycal-day-layout" data-cal-date="${iso}">
       <div class="daycal-week-strip" role="group" aria-label="Дни недели">${stripHtml}</div>
       <div class="daycal-day-head">
         <div>
@@ -704,7 +739,7 @@
       ${annSection}
       ${pointsSection}
       ${emptyHtml}
-    </div>`;
+    </div>`);
 
     const title = document.querySelector('#calendar-month-title');
     if (title) title.textContent = `${d.getDate()} ${GENITIVE_MONTHS[d.getMonth()]} ${d.getFullYear()}`;
@@ -712,41 +747,72 @@
     if (summary) summary.textContent = metaParts.join(' · ');
   }
 
-  /* --- Управление масштабом и переключением режимов --------------------- */
+  /* --- Плавающая кнопка режимов (FAB с раскрытием вбок) ----------------- */
 
-  function syncZoomControls() {
-    const idx = ZOOM_LEVELS.indexOf(state.zoom);
-    const outBtn = document.querySelector('#daycal-zoom-out');
-    const inBtn = document.querySelector('#daycal-zoom-in');
-    if (outBtn) outBtn.disabled = idx <= 0;
-    if (inBtn) inBtn.disabled = idx >= ZOOM_LEVELS.length - 1;
-    document.querySelectorAll('[data-daycal-zoom]').forEach((btn) => {
-      const selected = btn.dataset.daycalZoom === state.zoom;
+  function activeModeKey() {
+    return state.viewMode === 'matrix' ? 'matrix' : state.zoom;
+  }
+
+  function syncFab() {
+    const fab = document.querySelector('#cal-mode-fab');
+    const toggle = document.querySelector('#cal-fab-toggle');
+    const tray = document.querySelector('#cal-fab-tray');
+    const iconUse = document.querySelector('#cal-fab-active-icon');
+    if (!fab) return;
+
+    fab.classList.toggle('is-visible', state.screenActive);
+    fab.classList.toggle('is-open', state.fabOpen && state.screenActive);
+    if (toggle) toggle.setAttribute('aria-expanded', String(state.fabOpen && state.screenActive));
+    if (tray) tray.setAttribute('aria-hidden', String(!(state.fabOpen && state.screenActive)));
+
+    const modeKey = activeModeKey();
+    if (iconUse) iconUse.setAttribute('href', `#i-cal-${modeKey}`);
+    fab.querySelectorAll('[data-cal-fab-mode]').forEach((btn) => {
+      const selected = btn.dataset.calFabMode === modeKey;
       btn.classList.toggle('is-selected', selected);
       btn.setAttribute('aria-selected', String(selected));
     });
   }
 
-  function setZoom(level, anchorIso = null, persist = true) {
+  function setFabOpen(open) {
+    state.fabOpen = Boolean(open);
+    syncFab();
+  }
+
+  function setScreenActive(active) {
+    state.screenActive = Boolean(active);
+    if (!state.screenActive) state.fabOpen = false;
+    syncFab();
+  }
+
+  /* --- Управление масштабом и переключением режимов --------------------- */
+
+  function setZoom(level, anchorIso = null, persist = true, origin = '50% 50%') {
     if (!ZOOM_LEVELS.includes(level)) return;
+    const prevIdx = ZOOM_LEVELS.indexOf(state.zoom);
+    const nextIdx = ZOOM_LEVELS.indexOf(level);
+    if (nextIdx !== prevIdx) {
+      state.pendingAnim = nextIdx > prevIdx ? 'zoom-in' : 'zoom-out';
+      state.animOrigin = origin || '50% 50%';
+    }
     if (anchorIso) {
       state.focusedDate = parseIsoDate(anchorIso);
       syncCursorToFocused();
     }
     state.zoom = level;
     if (persist) safeStorageSet(ZOOM_STORAGE, level);
-    syncZoomControls();
+    syncFab();
     if (state.viewMode === 'calendar') {
       ensureMonthsForDates([state.focusedDate]);
       render();
     }
   }
 
-  function stepZoom(delta, anchorIso = null) {
+  function stepZoom(delta, anchorIso = null, origin = '50% 50%') {
     const idx = ZOOM_LEVELS.indexOf(state.zoom);
     const nextIdx = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, idx + delta));
     if (nextIdx === idx) return false;
-    setZoom(ZOOM_LEVELS[nextIdx], anchorIso);
+    setZoom(ZOOM_LEVELS[nextIdx], anchorIso, true, origin);
     return true;
   }
 
@@ -760,36 +826,30 @@
 
   function syncViewChrome() {
     const isCal = state.viewMode === 'calendar';
-    document.querySelectorAll('#calendar-view-switch [data-cal-view]').forEach((btn) => {
-      const selected = btn.dataset.calView === state.viewMode;
-      btn.classList.toggle('is-selected', selected);
-      btn.setAttribute('aria-selected', String(selected));
-    });
     const matrixScroll = document.querySelector('.matrix-scroll');
     const matrixZoom = document.querySelector('#matrix-zoom');
     const daycalShell = document.querySelector('#daycal-shell');
-    const daycalZoom = document.querySelector('#daycal-zoom');
     if (matrixScroll) matrixScroll.hidden = isCal;
     if (matrixZoom) matrixZoom.hidden = isCal;
     if (daycalShell) daycalShell.hidden = !isCal;
-    if (daycalZoom) daycalZoom.hidden = !isCal;
     const status = document.querySelector('#matrix-status');
     if (status && !bridge?.isEditMode?.()) {
-      status.textContent = isCal ? 'Зум: месяц / неделя / день' : 'Режим просмотра';
+      status.textContent = isCal ? 'Свайп — смена периода · щипок — масштаб' : 'Режим просмотра';
     }
-    syncZoomControls();
+    syncFab();
   }
 
   function setViewMode(mode, persist = true) {
     const next = mode === 'calendar' ? 'calendar' : 'matrix';
+    const changed = state.viewMode !== next;
     state.viewMode = next;
     if (persist) safeStorageSet(VIEW_STORAGE, next);
     syncViewChrome();
     if (next === 'calendar') {
+      if (changed) state.pendingAnim = 'zoom-in';
       const calState = bridge?.getCalendarState?.();
       if (calState && calState.year && calState.month) {
         state.monthCache.set(monthKey(calState.year, calState.month), calState);
-        // Если focusedDate вне отображаемого месяца — сфокусируемся на «сегодня» (если текущий) или 1-м числе.
         if (state.focusedDate.getFullYear() !== calState.year || state.focusedDate.getMonth() + 1 !== calState.month) {
           const now = new Date();
           state.focusedDate = (now.getFullYear() === calState.year && now.getMonth() + 1 === calState.month)
@@ -809,6 +869,7 @@
 
   function stepPeriod(delta) {
     const d = state.focusedDate;
+    state.pendingAnim = delta > 0 ? 'slide-next' : 'slide-prev';
     if (state.zoom === 'month') {
       const next = new Date(d.getFullYear(), d.getMonth() + delta, 1);
       const now = new Date();
@@ -816,6 +877,8 @@
         ? now
         : next;
       bridge?.setCalendarCursor?.(new Date(next.getFullYear(), next.getMonth(), 1));
+      const key = monthKey(next.getFullYear(), next.getMonth() + 1);
+      if (state.monthCache.has(key)) render();
       bridge?.loadCalendar?.();
       return;
     }
@@ -827,7 +890,6 @@
       render();
       return;
     }
-    // Режим «День».
     const next = addDays(d, delta);
     state.focusedDate = next;
     syncCursorToFocused();
@@ -837,10 +899,13 @@
 
   function goToday() {
     const now = new Date();
+    const prevIso = toIsoDate(state.focusedDate);
+    const nowIso = toIsoDate(now);
     state.focusedDate = now;
     const cursor = bridge?.getCalendarCursor?.();
     const sameMonth = cursor && cursor.getFullYear() === now.getFullYear() && cursor.getMonth() === now.getMonth();
     if (state.viewMode === 'calendar') {
+      if (prevIso !== nowIso) state.pendingAnim = nowIso > prevIso ? 'slide-next' : 'slide-prev';
       if (!sameMonth) {
         bridge?.setCalendarCursor?.(new Date(now.getFullYear(), now.getMonth(), 1));
         bridge?.loadCalendar?.();
@@ -875,21 +940,15 @@
   function render() {
     const shell = document.querySelector('#daycal-shell');
     if (!shell || state.viewMode !== 'calendar') return;
-    syncZoomControls();
+    syncFab();
     if (state.zoom === 'day') renderDayView(shell);
     else if (state.zoom === 'week') renderWeekView(shell);
     else renderMonthView(shell);
   }
 
-  /* --- Обработчики DOM и жестов зума ------------------------------------ */
+  /* --- Обработчики DOM, FAB и жестов (свайп + щипок + wheel) ------------ */
 
   function bindEvents() {
-    document.querySelector('#calendar-view-switch')?.addEventListener('click', (event) => {
-      const btn = event.target.closest('[data-cal-view]');
-      if (!btn) return;
-      setViewMode(btn.dataset.calView);
-    });
-
     document.querySelector('#calendar-point-filters')?.addEventListener('click', (event) => {
       const chip = event.target.closest('[data-cal-point]');
       if (!chip) return;
@@ -898,25 +957,49 @@
 
     document.querySelector('#calendar-today-btn')?.addEventListener('click', goToday);
 
-    document.querySelector('#daycal-zoom-out')?.addEventListener('click', () => stepZoom(-1));
-    document.querySelector('#daycal-zoom-in')?.addEventListener('click', () => stepZoom(1));
-    document.querySelector('#daycal-zoom')?.addEventListener('click', (event) => {
-      const btn = event.target.closest('[data-daycal-zoom]');
-      if (!btn) return;
-      setZoom(btn.dataset.daycalZoom);
+    // Плавающая кнопка режимов с раскрытием вбок.
+    const fab = document.querySelector('#cal-mode-fab');
+    document.querySelector('#cal-fab-toggle')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setFabOpen(!state.fabOpen);
+    });
+    fab?.addEventListener('click', (event) => {
+      const opt = event.target.closest('[data-cal-fab-mode]');
+      if (!opt) return;
+      const target = opt.dataset.calFabMode;
+      setFabOpen(false);
+      if (target === 'matrix') {
+        setViewMode('matrix');
+        return;
+      }
+      if (state.viewMode !== 'calendar') {
+        state.zoom = target;
+        safeStorageSet(ZOOM_STORAGE, target);
+        setViewMode('calendar');
+        return;
+      }
+      setZoom(target);
+    });
+    document.addEventListener('click', (event) => {
+      if (!state.fabOpen) return;
+      if (fab && !fab.contains(event.target)) setFabOpen(false);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && state.fabOpen) setFabOpen(false);
     });
 
     const shell = document.querySelector('#daycal-shell');
     if (shell) {
       shell.addEventListener('click', (event) => {
-        // Клик по анонсу.
-        const annBtn = event.target.closest('[data-open-announcement]');
-        if (annBtn && !isMobile()) {
+        if (Date.now() < state.suppressClickUntil) {
+          event.preventDefault();
           event.stopPropagation();
-          bridge?.openAnnouncement?.(Number(annBtn.dataset.openAnnouncement));
           return;
         }
-        if (annBtn && state.zoom !== 'month') {
+
+        // Клик по анонсу.
+        const annBtn = event.target.closest('[data-open-announcement]');
+        if (annBtn && (!isMobile() || state.zoom !== 'month')) {
           event.stopPropagation();
           bridge?.openAnnouncement?.(Number(annBtn.dataset.openAnnouncement));
           return;
@@ -925,14 +1008,19 @@
         // Клик по дню в мини-полосе недели (режим «День»).
         const stripBtn = event.target.closest('[data-select-day]');
         if (stripBtn) {
-          state.focusedDate = parseIsoDate(stripBtn.dataset.selectDay);
+          const targetIso = stripBtn.dataset.selectDay;
+          const currentIso = toIsoDate(state.focusedDate);
+          if (targetIso !== currentIso) {
+            state.pendingAnim = targetIso > currentIso ? 'slide-next' : 'slide-prev';
+          }
+          state.focusedDate = parseIsoDate(targetIso);
           syncCursorToFocused();
           ensureMonthsForDates([state.focusedDate]);
           render();
           return;
         }
 
-        // Клик по сотруднику (в режиме «Неделя» / «День», либо на десктопе в «Месяце»).
+        // Клик по сотруднику (в «Неделе» и «Дне», либо на десктопе в «Месяце»).
         const empBtn = event.target.closest('[data-open-employee]');
         if (empBtn && (!isMobile() || state.zoom !== 'month')) {
           event.stopPropagation();
@@ -954,17 +1042,18 @@
           return;
         }
 
-        // Клик по заголовку дня (в «Месяце» и «Неделе») — приближаем в режим «День».
+        // Клик по заголовку дня (в «Месяце» и «Неделе») — приближаем в «День» от ячейки.
         const zoomDayBtn = event.target.closest('[data-zoom-day]');
         if (zoomDayBtn) {
-          setZoom('day', zoomDayBtn.dataset.zoomDay);
+          const cell = zoomDayBtn.closest('[data-cal-date]') || zoomDayBtn;
+          setZoom('day', zoomDayBtn.dataset.zoomDay, true, computeOrigin(cell, shell));
           return;
         }
 
-        // Клик по пустому пространству ячейки в режиме «Месяц» (и вся ячейка на мобильном).
+        // Клик по свободному месту ячейки (или любой области на телефоне) в «Месяце».
         if (state.zoom === 'month') {
           const cell = event.target.closest('[data-cal-date]');
-          if (cell) setZoom('day', cell.dataset.calDate);
+          if (cell) setZoom('day', cell.dataset.calDate, true, computeOrigin(cell, shell));
         }
       });
 
@@ -977,44 +1066,142 @@
         if (Math.abs(state.wheelDelta) < WHEEL_THRESHOLD || now - state.lastZoomAt < ZOOM_COOLDOWN_MS) return;
         const direction = state.wheelDelta < 0 ? 1 : -1;
         state.wheelDelta = 0;
-        const anchor = direction > 0 ? event.target.closest('[data-cal-date]')?.dataset?.calDate || null : null;
-        if (stepZoom(direction, anchor)) state.lastZoomAt = now;
+        const cell = direction > 0 ? event.target.closest('[data-cal-date]') : null;
+        const anchor = cell?.dataset?.calDate || null;
+        const origin = cell ? computeOrigin(cell, shell) : '50% 50%';
+        if (stepZoom(direction, anchor, origin)) state.lastZoomAt = now;
       }, { passive: false });
 
-      // Pinch-to-zoom на тач-экранах.
+      // Тач-жесты: горизонтальный свайп (1 палец) + pinch-to-zoom (2 пальца).
+      let swipe = null;
+
+      const resetStageTransform = () => {
+        const stage = shell.querySelector('.daycal-stage');
+        if (!stage) return;
+        stage.style.transition = 'transform .24s cubic-bezier(.22,1,.36,1), opacity .2s ease';
+        stage.style.transform = '';
+        stage.style.opacity = '';
+      };
+
+      const clearStageInline = () => {
+        const stage = shell.querySelector('.daycal-stage');
+        if (!stage) return;
+        stage.style.transition = '';
+        stage.style.transform = '';
+        stage.style.opacity = '';
+      };
+
       shell.addEventListener('touchstart', (event) => {
-        if (event.touches.length !== 2) return;
-        state.pinchStartDist = touchDistance(event.touches);
-        const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2;
-        const midY = (event.touches[0].clientY + event.touches[1].clientY) / 2;
-        state.pinchAnchorDate = document.elementFromPoint(midX, midY)?.closest?.('[data-cal-date]')?.dataset?.calDate || null;
+        if (event.touches.length === 2) {
+          if (swipe) {
+            swipe = null;
+            clearStageInline();
+          }
+          state.pinchStartDist = touchDistance(event.touches);
+          const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2;
+          const midY = (event.touches[0].clientY + event.touches[1].clientY) / 2;
+          const cell = document.elementFromPoint(midX, midY)?.closest?.('[data-cal-date]') || null;
+          state.pinchAnchorDate = cell?.dataset?.calDate || null;
+          state.pinchOrigin = cell ? computeOrigin(cell, shell) : '50% 50%';
+          return;
+        }
+        if (event.touches.length !== 1) return;
+        if (document.querySelector('dialog[open]')) { swipe = null; return; }
+        const touch = event.touches[0];
+        // Левая кромка зарезервирована под свайп открытия меню в touch.js.
+        if (touch.clientX < SWIPE_EDGE_GUARD) { swipe = null; return; }
+        swipe = {
+          startX: touch.clientX,
+          startY: touch.clientY,
+          lastX: touch.clientX,
+          startedAt: Date.now(),
+          axis: null,
+        };
       }, { passive: true });
 
       shell.addEventListener('touchmove', (event) => {
-        if (event.touches.length !== 2 || !state.pinchStartDist) return;
+        if (event.touches.length === 2 && state.pinchStartDist) {
+          event.preventDefault();
+          const dist = touchDistance(event.touches);
+          const ratio = dist / state.pinchStartDist;
+          const stage = shell.querySelector('.daycal-stage');
+          if (stage) {
+            const preview = Math.max(0.9, Math.min(1.1, ratio));
+            stage.style.transition = 'none';
+            stage.style.transformOrigin = state.pinchOrigin || '50% 50%';
+            stage.style.transform = `scale(${preview.toFixed(3)})`;
+          }
+          const now = Date.now();
+          if (now - state.lastZoomAt < ZOOM_COOLDOWN_MS) return;
+          if (ratio >= PINCH_IN_RATIO) {
+            if (stepZoom(1, state.pinchAnchorDate, state.pinchOrigin)) {
+              state.pinchStartDist = dist;
+              state.lastZoomAt = now;
+            }
+          } else if (ratio <= PINCH_OUT_RATIO) {
+            if (stepZoom(-1, null, state.pinchOrigin)) {
+              state.pinchStartDist = dist;
+              state.lastZoomAt = now;
+            }
+          }
+          return;
+        }
+
+        if (!swipe || event.touches.length !== 1) return;
+        const touch = event.touches[0];
+        const dx = touch.clientX - swipe.startX;
+        const dy = touch.clientY - swipe.startY;
+        swipe.lastX = touch.clientX;
+
+        if (!swipe.axis) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_LOCK_PX) return;
+          swipe.axis = Math.abs(dx) > Math.abs(dy) * 1.1 ? 'x' : 'y';
+        }
+        if (swipe.axis !== 'x') return;
+
         event.preventDefault();
-        const dist = touchDistance(event.touches);
-        const ratio = dist / state.pinchStartDist;
-        const now = Date.now();
-        if (now - state.lastZoomAt < ZOOM_COOLDOWN_MS) return;
-        if (ratio >= PINCH_IN_RATIO) {
-          if (stepZoom(1, state.pinchAnchorDate)) {
-            state.pinchStartDist = dist;
-            state.lastZoomAt = now;
-          }
-        } else if (ratio <= PINCH_OUT_RATIO) {
-          if (stepZoom(-1, null)) {
-            state.pinchStartDist = dist;
-            state.lastZoomAt = now;
-          }
+        const stage = shell.querySelector('.daycal-stage');
+        if (stage) {
+          stage.style.transition = 'none';
+          stage.style.transform = `translateX(${(dx * SWIPE_RESISTANCE).toFixed(1)}px)`;
+          stage.style.opacity = String(Math.max(0.65, 1 - Math.abs(dx) / 420).toFixed(3));
         }
       }, { passive: false });
 
       shell.addEventListener('touchend', (event) => {
-        if (event.touches.length < 2) {
+        if (state.pinchStartDist && event.touches.length < 2) {
           state.pinchStartDist = 0;
           state.pinchAnchorDate = null;
+          state.pinchOrigin = '50% 50%';
+          resetStageTransform();
         }
+        if (!swipe || event.touches.length > 0) return;
+        const activeSwipe = swipe;
+        swipe = null;
+        if (activeSwipe.axis !== 'x') return;
+
+        const dx = activeSwipe.lastX - activeSwipe.startX;
+        const elapsed = Math.max(1, Date.now() - activeSwipe.startedAt);
+        const velocity = Math.abs(dx) / elapsed;
+        const shouldStep = Math.abs(dx) >= SWIPE_DISTANCE_PX
+          || (Math.abs(dx) >= SWIPE_FLICK_PX && velocity >= SWIPE_FLICK_VELOCITY);
+
+        if (shouldStep) {
+          state.suppressClickUntil = Date.now() + 280;
+          stepPeriod(dx < 0 ? 1 : -1);
+        } else {
+          resetStageTransform();
+        }
+      }, { passive: true });
+
+      shell.addEventListener('touchcancel', () => {
+        if (state.pinchStartDist) {
+          state.pinchStartDist = 0;
+          state.pinchAnchorDate = null;
+          state.pinchOrigin = '50% 50%';
+        }
+        swipe = null;
+        resetStageTransform();
       }, { passive: true });
     }
 
@@ -1034,7 +1221,6 @@
       }
     });
 
-    // Перерисовка при смене брейкпоинта mobile/desktop (разный лимит пилюль в «Месяце»).
     const mq = window.matchMedia(MOBILE_QUERY);
     const onMqChange = () => { if (state.viewMode === 'calendar' && state.zoom === 'month') render(); };
     if (mq.addEventListener) mq.addEventListener('change', onMqChange);
@@ -1058,6 +1244,7 @@
     configure,
     getViewMode,
     setViewMode,
+    setScreenActive,
     getPointFilter,
     setPointFilter,
     refreshPoints,

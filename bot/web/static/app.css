@@ -2508,7 +2508,7 @@ dialog:not(.media-viewer),
 
   /* --- Слой 2: плотный материал для меню, шторок, попапов и FAB --------- */
   :is(.drawer, .notif-panel, .page-link-popup, .chat-attach-menu,
-      .chat-mentions, .chat-msg-menu, .kb-tree-fab, .control-tree-fab) {
+      .chat-mentions, .chat-msg-menu, .kb-tree-fab, .control-tree-fab, .cal-fab) {
     -webkit-backdrop-filter: blur(18px) saturate(1.25);
     backdrop-filter: blur(18px) saturate(1.25);
   }
@@ -3561,14 +3561,11 @@ button.chat-author.chat-profile-trigger:hover { text-decoration: underline; text
 
 /* --- Альтернативный календарь графика («По бариста» / «Календарь») -------- */
 .calendar-controls-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: -4px 0 var(--space-2); }
-.calendar-view-switch { flex: 0 0 auto; }
-.calendar-view-switch button { min-height: 34px; padding: 0 13px; white-space: nowrap; }
 .calendar-point-filters { flex: 1 1 220px; min-width: 0; margin: 0; align-items: center; }
 .calendar-point-chip.is-selected { border-color: var(--point-color, var(--accent)); background: color-mix(in srgb, var(--point-color, var(--accent)) 16%, transparent); color: var(--text); }
 .calendar-legend-note { margin-left: auto; color: var(--dim); font: var(--fs-1) var(--mono); white-space: nowrap; }
 
 .matrix-zoom[hidden],
-.daycal-zoom[hidden],
 .matrix-scroll[hidden],
 .daycal-shell[hidden] { display: none; }
 
@@ -3576,25 +3573,118 @@ button.chat-author.chat-profile-trigger:hover { text-decoration: underline; text
 .matrix-cell.is-filtered-out:hover,
 .matrix-cell.is-filtered-out:focus-visible { opacity: .7; filter: none; }
 
-.daycal-zoom { display: inline-flex; align-items: center; gap: var(--space-1); }
-.daycal-zoom .icon-button { width: 32px; height: 32px; font-size: 16px; }
-.daycal-zoom .icon-button:disabled { opacity: .35; cursor: not-allowed; }
-.daycal-zoom-tabs { padding: 2px; gap: 2px; }
-.daycal-zoom-tabs button { min-height: 28px; padding: 0 10px; font-size: var(--fs-2); }
+.daycal-shell { border: 1px solid var(--lg-border); border-radius: var(--r-tile); background: var(--surface); overflow: hidden; touch-action: pan-y; }
+.daycal-stage { will-change: transform, opacity; }
+.daycal-stage.is-anim-zoom-in { animation: daycal-zoom-in .26s cubic-bezier(.22, 1, .36, 1) both; }
+.daycal-stage.is-anim-zoom-out { animation: daycal-zoom-out .24s cubic-bezier(.22, 1, .36, 1) both; }
+.daycal-stage.is-anim-slide-next { animation: daycal-slide-next .26s cubic-bezier(.22, 1, .36, 1) both; }
+.daycal-stage.is-anim-slide-prev { animation: daycal-slide-prev .26s cubic-bezier(.22, 1, .36, 1) both; }
 
-.daycal-shell { border: 1px solid var(--lg-border); border-radius: var(--r-tile); background: var(--surface); overflow: hidden; }
+@keyframes daycal-zoom-in {
+  from { opacity: .35; transform: scale(.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes daycal-zoom-out {
+  from { opacity: .35; transform: scale(1.07); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes daycal-slide-next {
+  from { opacity: .25; transform: translateX(26px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes daycal-slide-prev {
+  from { opacity: .25; transform: translateX(-26px); }
+  to { opacity: 1; transform: translateX(0); }
+}
 
-/* Режим «Месяц» */
+/* Плавающая кнопка режимов графика (FAB с раскрытием вбок над доком) */
+.cal-fab {
+  position: fixed;
+  z-index: calc(var(--z-dock) + 5);
+  right: 24px;
+  bottom: 24px;
+  display: inline-flex;
+  align-items: center;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  border: 1px solid var(--lg-border);
+  border-radius: var(--r-pill);
+  background: var(--lg-drawer);
+  box-shadow: var(--lg-drop);
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition: opacity .22s ease, transform .22s ease, border-color .2s ease;
+}
+.cal-fab.is-visible { opacity: 1; transform: none; pointer-events: auto; }
+.cal-fab.is-open { border-color: var(--accent-line); }
+html.is-keyboard-open .cal-fab { opacity: 0; pointer-events: none; }
+
+.cal-fab-tray {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  overflow: hidden;
+  transition: grid-template-columns .28s cubic-bezier(.22, 1, .36, 1), opacity .2s ease;
+}
+.cal-fab.is-open .cal-fab-tray { grid-template-columns: 1fr; opacity: 1; }
+.cal-fab-options { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; padding-right: 4px; }
+.cal-fab-sep { width: 1px; height: 22px; flex: 0 0 auto; margin: 0 2px; background: var(--line-strong); }
+
+.cal-fab-opt {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 50px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--muted);
+  font: 500 var(--fs-1)/1 var(--sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color .16s ease, color .16s ease;
+}
+.cal-fab-opt .icon { width: 18px; height: 18px; }
+.cal-fab-opt:hover { background: rgba(var(--hl), .06); color: var(--text); }
+.cal-fab-opt.is-selected { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+.cal-fab-trigger {
+  position: relative;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--accent-line);
+  border-radius: 50%;
+  background: var(--surface-raised);
+  color: var(--accent);
+  cursor: pointer;
+  transition: background-color .18s ease, border-color .18s ease, color .18s ease;
+}
+.cal-fab-trigger:hover { border-color: var(--accent); }
+.cal-fab-trigger .icon { position: absolute; width: 20px; height: 20px; transition: opacity .18s ease, transform .22s cubic-bezier(.22, 1, .36, 1); }
+.cal-fab-close-icon { opacity: 0; transform: rotate(-60deg) scale(.75); }
+.cal-fab.is-open .cal-fab-trigger-icon { opacity: 0; transform: rotate(60deg) scale(.75); }
+.cal-fab.is-open .cal-fab-close-icon { opacity: 1; transform: rotate(0) scale(1); }
+
+/* Режим «Месяц» — аватарки сотрудников по точкам и компактные метки анонсов */
 .daycal-month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .daycal-weekday { min-height: 32px; display: flex; align-items: center; justify-content: center; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line-strong); background: var(--surface-sunken); color: var(--muted); font: 500 var(--fs-1) var(--mono); letter-spacing: .07em; }
 .daycal-weekday:nth-child(7n) { border-right: 0; }
 .daycal-weekday.is-weekend { color: var(--dim); }
 
-.daycal-cell { display: flex; flex-direction: column; min-width: 0; min-height: 120px; gap: 4px; padding: 6px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(var(--hl), .012); cursor: pointer; transition: background-color .15s ease; }
+.daycal-cell { display: flex; flex-direction: column; min-width: 0; min-height: 108px; gap: 6px; padding: 6px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(var(--hl), .012); cursor: pointer; transition: background-color .15s ease; }
 .daycal-cell:nth-child(7n) { border-right: 0; }
 .daycal-cell:hover { background: rgba(var(--hl), .035); }
 .daycal-cell.is-weekend { background: rgba(var(--hl), .024); }
-.daycal-cell.is-outside { opacity: .45; background: var(--surface-sunken); }
+.daycal-cell.is-outside { opacity: .42; background: var(--surface-sunken); }
 .daycal-cell.is-today { background: color-mix(in srgb, var(--mint) 8%, transparent); box-shadow: inset 0 2px 0 var(--mint); }
 .daycal-cell.is-focused:not(.is-today) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); }
 
@@ -3604,20 +3694,25 @@ button.chat-author.chat-profile-trigger:hover { text-decoration: underline; text
 .daycal-cell.is-today .daycal-cell-num { background: var(--mint); color: var(--mint-contrast); font-weight: 600; }
 .daycal-cell-count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 16px; padding: 0 5px; border-radius: var(--r-badge); background: rgba(var(--hl), .07); color: var(--muted); font: 500 9px/1 var(--mono); font-variant-numeric: tabular-nums; }
 
-.daycal-cell-body { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
-.daycal-point-cluster { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
-.daycal-cluster-label { display: flex; align-items: center; gap: 4px; margin-top: 2px; color: var(--muted); font: 500 9px/1.1 var(--mono); letter-spacing: .04em; text-transform: uppercase; }
-.daycal-cluster-label .point-swatch { width: 6px; height: 6px; }
-
-.daycal-item { display: flex; width: 100%; min-width: 0; align-items: center; gap: 4px; padding: 2px 5px; border: 0; border-left: 3px solid var(--item-color, var(--muted)); border-radius: 4px; background: color-mix(in srgb, var(--item-color, var(--muted)) 14%, transparent); color: var(--text); font: 500 10px/1.25 var(--sans); text-align: left; cursor: pointer; transition: background-color .15s ease, box-shadow .15s ease; }
-.daycal-item:hover { background: color-mix(in srgb, var(--item-color, var(--muted)) 24%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--item-color, var(--muted)) 38%, transparent); }
-.daycal-item.is-announcement { background: color-mix(in srgb, var(--item-color, var(--accent)) 18%, transparent); font-weight: 600; }
-.daycal-item.is-own { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--item-color, var(--accent)) 52%, transparent); font-weight: 600; }
-.daycal-item.is-pending { outline: 1px dashed var(--accent); outline-offset: -1px; }
+.daycal-cell-body { display: flex; flex-direction: column; min-width: 0; gap: 5px; }
+.daycal-month-anns { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.daycal-month-ann { display: flex; width: 100%; min-width: 0; align-items: center; gap: 4px; padding: 2px 5px; border: 0; border-left: 2px solid var(--item-color, var(--accent)); border-radius: 4px; background: color-mix(in srgb, var(--item-color, var(--accent)) 18%, transparent); color: var(--text); font: 600 9px/1.25 var(--sans); text-align: left; cursor: pointer; transition: background-color .15s ease; }
+.daycal-month-ann:hover { background: color-mix(in srgb, var(--item-color, var(--accent)) 28%, transparent); }
+.daycal-month-ann span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.daycal-month-ann-more { color: var(--dim); font: 500 9px/1 var(--mono); padding: 0 4px; }
+.daycal-month-ann-dots { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.daycal-month-ann-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--item-color, var(--accent)); }
 .daycal-item-icon { width: 10px; height: 10px; flex: 0 0 auto; color: var(--item-color, var(--accent)); }
-.daycal-item-time { flex: 0 0 auto; color: var(--text-soft); font: 500 9px/1 var(--mono); font-variant-numeric: tabular-nums; }
-.daycal-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.daycal-more { color: var(--dim); font: 500 9px/1.2 var(--mono); padding: 1px 4px; }
+
+.daycal-avatar-groups { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.daycal-avatar-group { display: inline-flex; flex-wrap: wrap; align-items: center; padding: 2px; border: 1px solid color-mix(in srgb, var(--point-color, var(--muted)) 30%, transparent); border-radius: var(--r-pill); background: color-mix(in srgb, var(--point-color, var(--muted)) 11%, transparent); }
+.daycal-month-avatar { position: relative; display: inline-grid; width: 26px; height: 26px; flex: 0 0 auto; place-items: center; overflow: hidden; padding: 0; border: 2px solid var(--item-color, var(--muted)); border-radius: 50%; background: color-mix(in srgb, var(--item-color, var(--muted)) 22%, var(--surface)); color: var(--text); font: 600 var(--fs-1)/1 var(--sans); cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease; }
+.daycal-month-avatar:not(:first-child) { margin-left: -6px; }
+.daycal-month-avatar:hover { z-index: 2; box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--item-color, var(--accent)); }
+.daycal-month-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.daycal-month-avatar.is-own { z-index: 1; box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--item-color, var(--accent)); }
+.daycal-month-avatar.is-pending { border-style: dashed; }
+.daycal-avatar-more { display: inline-grid; min-width: 22px; height: 22px; padding: 0 5px; place-items: center; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--surface-sunken); color: var(--muted); font: 600 9px/1 var(--mono); font-variant-numeric: tabular-nums; }
 
 /* Режим «Неделя» */
 .daycal-week-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
@@ -3708,22 +3803,21 @@ button.chat-author.chat-profile-trigger:hover { text-decoration: underline; text
 
 @media (max-width: 760px) {
   .calendar-controls-bar { gap: var(--space-2); margin-top: 0; }
-  .calendar-view-switch { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
-  .calendar-view-switch button { min-height: 44px; justify-content: center; }
   .calendar-point-filters { flex: 1 1 100%; }
   .calendar-legend-note { display: none; }
-  .daycal-zoom { width: 100%; justify-content: space-between; }
-  .daycal-zoom .icon-button { width: 40px; height: 40px; }
-  .daycal-zoom-tabs { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); }
-  .daycal-zoom-tabs button { min-height: 38px; justify-content: center; }
 
-  .daycal-cell { min-height: 76px; padding: 4px 2px; gap: 2px; }
+  .cal-fab { right: 16px; bottom: calc(var(--dock-h, 86px) + 12px); }
+  .cal-fab-opt { min-width: 46px; padding: 4px 6px; }
+
+  .daycal-cell { min-height: 76px; padding: 4px 2px; gap: 3px; }
   .daycal-cell-num { min-width: 18px; height: 18px; font-size: 9px; }
   .daycal-cell-count { min-width: 14px; height: 13px; padding: 0 3px; font-size: 8px; }
-  .daycal-item { padding: 2px 3px; border-left-width: 2px; gap: 2px; font-size: 8px; }
-  .daycal-item-time { font-size: 7px; }
-  .daycal-item-icon { width: 8px; height: 8px; }
-  .daycal-more { font-size: 8px; padding: 0 2px; }
+  .daycal-cell-body { gap: 3px; }
+  .daycal-avatar-groups { gap: 2px; }
+  .daycal-avatar-group { padding: 1px; }
+  .daycal-month-avatar { width: 20px; height: 20px; border-width: 1.5px; font-size: 9px; }
+  .daycal-month-avatar:not(:first-child) { margin-left: -6px; }
+  .daycal-avatar-more { min-width: 18px; height: 18px; padding: 0 3px; font-size: 8px; }
 
   .daycal-week-grid { grid-template-columns: 1fr; }
   .daycal-week-col { min-height: 0; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -3738,6 +3832,16 @@ button.chat-author.chat-profile-trigger:hover { text-decoration: underline; text
   .daycal-day-announcements,
   .daycal-day-points { grid-template-columns: 1fr; }
   .daycal-shift-row { min-height: 56px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .daycal-stage.is-anim-zoom-in,
+  .daycal-stage.is-anim-zoom-out,
+  .daycal-stage.is-anim-slide-next,
+  .daycal-stage.is-anim-slide-prev { animation: none; }
+  .cal-fab,
+  .cal-fab-tray,
+  .cal-fab-trigger .icon { transition: none; }
 }
 
 

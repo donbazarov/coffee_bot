@@ -3017,6 +3017,7 @@ function setView(name) {
   else kbUpdateTreeFab();
   if (name === 'drinks') openDrinks();
   if (name === 'calendar') { window.NeftCalendarView?.invalidateCache(); loadCalendar(); }
+  window.NeftCalendarView?.setScreenActive?.(name === 'calendar');
   if (name === 'control' && can('admin')) { loadStoriesAdmin(); renderAnnouncementCategories(); loadTaskCategories(); window.NeftMaintenance?.loadAdmin(); loadRoles(); ensureControlSelection(); }
   if (name === 'analytics') window.NeftAnalytics?.open();
   if (name === 'profile') window.NeftCabinet?.open();
@@ -10178,6 +10179,7 @@ function setupDashboard() {
     syncCache,
     CACHE_KEY_CALENDAR,
   });
+  window.NeftCalendarView?.setScreenActive?.(activeViewName() === 'calendar');
   const startEditing = (type) => {
     // Правка графика доступна должностям с возможностью `schedule_edit` —
     // сравниваем числовой уровень с порогом справочника.

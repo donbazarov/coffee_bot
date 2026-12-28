@@ -167,18 +167,24 @@ def _check_html_shell(client: TestClient) -> None:
     html = response.text
     for marker in (
         "calendar-day-view.js",
-        'id="calendar-view-switch"',
         'id="calendar-point-filters"',
         'id="daycal-shell"',
-        'id="daycal-zoom"',
-        'data-cal-view="matrix"',
-        'data-cal-view="calendar"',
-        'data-daycal-zoom="month"',
-        'data-daycal-zoom="week"',
-        'data-daycal-zoom="day"',
+        'id="cal-mode-fab"',
+        'id="cal-fab-toggle"',
+        'data-cal-fab-mode="matrix"',
+        'data-cal-fab-mode="month"',
+        'data-cal-fab-mode="week"',
+        'data-cal-fab-mode="day"',
+        'id="i-cal-matrix"',
+        'id="i-cal-month"',
+        'id="i-cal-week"',
+        'id="i-cal-day"',
         'id="calendar-today-btn"',
     ):
         assert marker in html, f"Не найден маркер в HTML: {marker}"
+
+    for removed in ('id="calendar-view-switch"', 'id="daycal-zoom"'):
+        assert removed not in html, f"Старый переключатель не должен оставаться в HTML: {removed}"
 
     # calendar-day-view.js должен подключаться ДО app.js, иначе setupDashboard()
     # вызовет window.NeftCalendarView?.configure(...) до загрузки модуля.
