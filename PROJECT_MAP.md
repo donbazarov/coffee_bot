@@ -82,6 +82,7 @@
 | `static/analytics.js` | раздел «Аналитика» (дашборд наставника): вкладки «Команда и качество» и «Расчёт недостачи» (`window.NeftAnalytics`); логика вынесена из `app.js` |
 | `static/cabinet.js` | «Личный кабинет» (`window.NeftCabinet`: вкладки «Сводка» и «Настройки профиля», реестр `registerWidget`) и «Страница сотрудника» (`window.NeftEmployee`: ограниченный/полный просмотр коллег) |
 | `static/maintenance.js` | модуль «Тех. обслуживание» (`window.NeftMaintenance`): карточки и фильтры обслуживания/остатков, журнал замен и блок оборудования/ответственных/категорий в панели управления; вынесен из `app.js` |
+| `static/calendar-day-view.js` | альтернативное календарное представление графика (`window.NeftCalendarView`): зум Месяц / Неделя / День, группировка смен по точкам и времени начала, анонсы (кроме `swap`/`schedule`) и общие фильтры по точкам |
 | `static/stories/` | отдельная микро-SPA «Истории гостей» |
 | `static/vendor/` | Editor.js и model-viewer — **вендорные, не редактировать** |
 
@@ -119,7 +120,7 @@
 | Фича | Где искать |
 | --- | --- |
 | Контроль качества (оценки) | `gamification.py` (`evaluation_sessions` — scope по `employee_id`) + `@app.*("/api/evaluations*")` в `app.py` (sessions: уровень 2 и выше — вся команда, остальные — свои) + `app.js`: `renderQualitySessions` / `openSessionDetail` / `openQualityEditor` / `submitQualityEvaluation` / `deleteQualityEvaluation` + `quality-view` |
-| График смен | `calendar_service.py` + `/api/calendar*`, `/api/shift-templates*` + `calendar-view` |
+| График смен | `calendar_service.py` + `announcements.py` (`list_for_calendar_period`) + `/api/calendar*`, `/api/shift-templates*` + `static/calendar-day-view.js` (`window.NeftCalendarView`: «По бариста» / «Календарь» день-неделя-месяц, фильтры по точкам) + `calendar-view` |
 | Личный кабинет, история часов и страницы сотрудников | `cabinet.py` (`hours_history`, реестр слотов `register_widget`/`attach_provider`, право `employee_profile_full`) + `/api/cabinet/*` + `static/cabinet.js` + `profile-view` / `employee-view`; переходы из `team-view`, `calendar-view` и `chat-view` (`openEmployeeProfile`), с главной — `#overview-hours-history` |
 | Геймификация/ачивки | `gamification.py` + `/api/dashboard/me`, `/api/achievements/*` + `development-view`; базовая выдача XP при назначении должности — настройки `BASE_XP_*` модуля `development` (политика — `app.py::_grant_base_xp`) |
 | База знаний | `knowledge_base.py` + `/api/kb/*` + `kb-view`; системные разделы `beans`/`drinks`/`equipment` (последний — каталог запчастей для ТО) |

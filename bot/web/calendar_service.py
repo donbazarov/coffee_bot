@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 
 from bot.web import access_roles, modules, work_points
 from bot.web.schedule_snapshot import (
@@ -505,6 +506,16 @@ def get_month_calendar(engine: Engine, user: dict[str, Any], year: int, month: i
             upcoming.append(_shift_dict(row, current_user_id))
 
     upcoming.sort(key=lambda shift: (shift["date"], shift["start"]))
+    month_announcements: list[dict[str, Any]] = []
+    if modules.is_enabled(engine, "announcements"):
+        # Локальный импорт: announcements.py импортирует _ensure_columns из этого модуля.
+        from bot.web import announcements as announcements_module
+        try:
+            month_announcements = announcements_module.list_for_calendar_period(
+                engine, first_day, last_day
+            )
+        except OperationalError:
+            month_announcements = []
     return {
         "year": year,
         "month": month,
@@ -513,6 +524,7 @@ def get_month_calendar(engine: Engine, user: dict[str, Any], year: int, month: i
         "first_weekday": first_day.weekday(),
         "days_in_month": last_day.day,
         "shifts": shifts,
+        "announcements": month_announcements,
         "employees": [
             {"id": row["id"], "name": row["name"], "iiko_id": row["iiko_id"],
              "role": row["role"], "avatar_rev": row["avatar_rev"] or 0}

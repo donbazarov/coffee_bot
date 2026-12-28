@@ -1904,7 +1904,11 @@ function updateEditControls() {
   // Публиковать можно и без правок — только снимки за выбранный диапазон.
   if (publishButton) { publishButton.hidden = editType !== 'schedule'; publishButton.disabled = !editMode; }
   const summary = document.querySelector('#matrix-status');
-  if (summary && !editMode) summary.textContent = 'Режим просмотра';
+  if (summary && !editMode) {
+    summary.textContent = window.NeftCalendarView?.getViewMode?.() === 'calendar'
+      ? 'Зум: месяц / неделя / день'
+      : 'Режим просмотра';
+  }
   const templates = document.querySelector('#matrix-templates');
   if (templates) templates.hidden = !editMode;
   renderTemplateBar();
@@ -2121,6 +2125,7 @@ async function saveScheduleChanges(publish = true, period = null) {
     matrixExtent = null;
     activeTemplate = null;
     updateEditControls();
+    window.NeftCalendarView?.invalidateCache();
     await loadCalendar();
     window.NeftCabinet?.invalidate();
     const status = document.querySelector('#matrix-status');
@@ -2245,6 +2250,8 @@ function matrixScroll() {
 }
 
 function employeeRowCount() {
+  const rendered = document.querySelectorAll('#calendar-grid tbody tr').length;
+  if (rendered > 0) return rendered;
   return (calendarState?.employees || []).filter((person) => person.iiko_id !== null && person.iiko_id !== undefined).length || 1;
 }
 
@@ -2664,34 +2671,63 @@ function renderCalendar(data) {
   document.querySelector('#calendar-month-title').textContent = `${monthNames[data.month - 1]} ${data.year}`;
   const today = localDateString(new Date());
   const employees = data.employees.filter((person) => person.iiko_id !== null && person.iiko_id !== undefined);
+  const activePoint = window.NeftCalendarView?.getPointFilter?.() || 'all';
+  const filterActive = activePoint !== 'all';
+  // В режиме просмотра скрываем сотрудников без смен на выбранной точке.
+  // В режиме правок оставляем все строки, чтобы индексы диапазона и перенос не сбивались.
+  const visibleEmployees = filterActive && !editMode
+    ? employees.filter((employee) => {
+      for (let day = 1; day <= data.days_in_month; day += 1) {
+        const cellDate = `${data.year}-${String(data.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const cellShifts = data.shifts.filter((shift) => shift.employee_id === employee.id && shift.date === cellDate);
+        const pending = matrixChanges.get(`${employee.id}|${cellDate}`);
+        const shift = pending === null ? null : pending ? {
+          ...cellShifts[0], start: pending.start_time, end: pending.end_time, ...pending,
+        } : cellShifts[0];
+        if (shift && pointCode(shift.point) === activePoint) return true;
+      }
+      return false;
+    })
+    : employees;
   const dayHeaders = Array.from({ length: data.days_in_month }, (_, index) => {
     const day = index + 1;
     const date = new Date(data.year, data.month - 1, day);
     const weekday = weekdayNames[(data.first_weekday + index) % 7];
     return `<th class="matrix-day-header ${weekday === 'СБ' || weekday === 'ВС' ? 'is-weekend' : ''} ${localDateString(date) === today ? 'is-today' : ''}"><span>${weekday}</span><strong>${day}</strong></th>`;
   }).join('');
-  const bodyRows = employees.map((employee, rowIndex) => {
+  const bodyRows = visibleEmployees.map((employee, rowIndex) => {
     const cells = Array.from({ length: data.days_in_month }, (_, index) => {
       const day = index + 1;
       const cellDate = `${data.year}-${String(data.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
       const cellShifts = data.shifts.filter((shift) => shift.employee_id === employee.id && shift.date === cellDate);
       const changeKey = `${employee.id}|${cellDate}`;
       const pending = matrixChanges.get(changeKey);
-      const shift = pending === null ? null : pending ? {
+      const rawShift = pending === null ? null : pending ? {
         ...cellShifts[0], start: pending.start_time, end: pending.end_time, ...pending,
       } : cellShifts[0];
+      const matchesPoint = !filterActive || !rawShift || pointCode(rawShift.point) === activePoint;
+      const shift = !editMode && filterActive && !matchesPoint ? null : rawShift;
+      const filteredOutClass = editMode && filterActive && rawShift && !matchesPoint ? 'is-filtered-out' : '';
       const pointClass = shift ? 'point-cell' : '';
       const shiftContents = shift
         ? `<span class="matrix-shift-time">${escapeHtml(shift.start)}–${escapeHtml(shift.end)}</span><span class="matrix-shift-compact">${escapeHtml(compactHour(shift.start))}</span><span class="matrix-shift-point">${escapeHtml(pointLabel(shift.point))}</span>${cellShifts.length > 1 ? `<span class="matrix-shift-extra">+${cellShifts.length - 1}</span>` : ''}`
         : '<span class="matrix-empty-mark">Вых</span>';
       const rowData = `data-cell-date="${cellDate}" data-employee-id="${employee.id}" ${editMode ? `data-matrix-cell data-matrix-row="${rowIndex}" data-matrix-col="${day - 1}"` : ''}`;
       const pendingClass = pending !== undefined ? 'is-pending' : '';
-      return `<td class="matrix-cell-wrap ${cellDate === today ? 'is-today' : ''}"><button type="button" class="matrix-cell ${shift ? 'has-shift' : 'is-empty'} ${pointClass} ${pendingClass}"${shift ? pointColorStyle(shift.point) : ''} ${editMode ? rowData : ''} data-cell-date="${cellDate}" data-employee-id="${employee.id}" data-shift-id="${shift?.id || ''}" aria-label="${escapeHtml(employee.name)}, ${day} ${monthNames[data.month - 1]}${shift ? `, ${shift.start}–${shift.end}, ${pointLabel(shift.point)}` : ', выходной'}">${shiftContents}</button></td>`;
+      return `<td class="matrix-cell-wrap ${cellDate === today ? 'is-today' : ''}"><button type="button" class="matrix-cell ${shift ? 'has-shift' : 'is-empty'} ${pointClass} ${pendingClass} ${filteredOutClass}"${shift ? pointColorStyle(shift.point) : ''} ${editMode ? rowData : ''} data-cell-date="${cellDate}" data-employee-id="${employee.id}" data-shift-id="${shift?.id || ''}" aria-label="${escapeHtml(employee.name)}, ${day} ${monthNames[data.month - 1]}${shift ? `, ${shift.start}–${shift.end}, ${pointLabel(shift.point)}` : ', выходной'}">${shiftContents}</button></td>`;
     }).join('');
     return `<tr><th class="matrix-employee sticky-column"><button type="button" class="matrix-employee-btn employee-link" data-open-employee="${employee.id}" data-employee-from="calendar" aria-label="Открыть страницу сотрудника ${escapeHtml(employee.name)}"><span class="matrix-avatar">${avatarMarkup(employee.id, employee.avatar_rev, employee.name)}</span><span class="matrix-employee-name" title="${escapeHtml(employee.name)}">${escapeHtml(employee.name)}</span></button></th>${cells}</tr>`;
   }).join('');
-  grid.innerHTML = `<thead><tr><th class="matrix-name-header sticky-column">БАРИСТА</th>${dayHeaders}</tr></thead><tbody>${bodyRows || `<tr><td class="matrix-no-employees" colspan="${data.days_in_month + 1}">Нет активных сотрудников с iiko ID</td></tr>`}</tbody>`;
-  document.querySelector('#matrix-summary')?.replaceChildren(document.createTextNode(`${employees.length} сотрудников · ${data.days_in_month} дней`));
+  const emptyMsg = filterActive
+    ? `Нет смен на точке «${escapeHtml(pointLabel(activePoint))}» в этом месяце`
+    : 'Нет активных сотрудников с iiko ID';
+  grid.innerHTML = `<thead><tr><th class="matrix-name-header sticky-column">БАРИСТА</th>${dayHeaders}</tr></thead><tbody>${bodyRows || `<tr><td class="matrix-no-employees" colspan="${data.days_in_month + 1}">${emptyMsg}</td></tr>`}</tbody>`;
+  const summaryNode = document.querySelector('#matrix-summary');
+  if (summaryNode && window.NeftCalendarView?.getViewMode?.() !== 'calendar') {
+    summaryNode.textContent = filterActive
+      ? `${visibleEmployees.length} из ${employees.length} сотрудников · ${pointLabel(activePoint)} · ${data.days_in_month} дней`
+      : `${employees.length} сотрудников · ${data.days_in_month} дней`;
+  }
   matrixAnchor = null;
   matrixExtent = null;
   updateMatrixSelection();
@@ -2721,6 +2757,7 @@ function renderCalendar(data) {
   if (employeeSelect) {
     employeeSelect.innerHTML = employees.map((person) => `<option value="${person.id}">${escapeHtml(person.name)}</option>`).join('');
   }
+  window.NeftCalendarView?.onMonthData(data);
 }
 
 function updateMatrixSelection() {
@@ -2979,7 +3016,7 @@ function setView(name) {
   if (name === 'kb') openKnowledgeBase();
   else kbUpdateTreeFab();
   if (name === 'drinks') openDrinks();
-  if (name === 'calendar') loadCalendar();
+  if (name === 'calendar') { window.NeftCalendarView?.invalidateCache(); loadCalendar(); }
   if (name === 'control' && can('admin')) { loadStoriesAdmin(); renderAnnouncementCategories(); loadTaskCategories(); window.NeftMaintenance?.loadAdmin(); loadRoles(); ensureControlSelection(); }
   if (name === 'analytics') window.NeftAnalytics?.open();
   if (name === 'profile') window.NeftCabinet?.open();
@@ -3549,6 +3586,7 @@ function renderQualityPointOptions() {
 /* Перерисовка всех мест, где точки показываются или выбираются. */
 function refreshPointUi() {
   renderCalendarLegend();
+  window.NeftCalendarView?.refreshPoints();
   renderPointPickers();
   renderQualityPointOptions();
   syncWorkloadPointState();
@@ -10095,17 +10133,58 @@ function setupDashboard() {
   const storedZoom = Number(localStorage.getItem(MATRIX_ZOOM_STORAGE));
   matrixDayWidth = Number.isFinite(storedZoom) && storedZoom > 0 ? clampDayWidth(storedZoom) : null;
   document.querySelector('#month-previous')?.addEventListener('click', () => {
+    if (window.NeftCalendarView?.getViewMode?.() === 'calendar') {
+      window.NeftCalendarView.stepPeriod(-1);
+      return;
+    }
     calendarCursor = new Date(calendarCursor.getFullYear(), calendarCursor.getMonth() - 1, 1);
     loadCalendar();
   });
   document.querySelector('#month-next')?.addEventListener('click', () => {
+    if (window.NeftCalendarView?.getViewMode?.() === 'calendar') {
+      window.NeftCalendarView.stepPeriod(1);
+      return;
+    }
     calendarCursor = new Date(calendarCursor.getFullYear(), calendarCursor.getMonth() + 1, 1);
     loadCalendar();
+  });
+  window.NeftCalendarView?.configure({
+    api,
+    escapeHtml,
+    avatarMarkup,
+    showToast,
+    can,
+    openEmployeeProfile,
+    openAnnouncement: openAnnouncementCard,
+    getPointsList: () => pointsState.list,
+    pointCode,
+    pointLabel,
+    pointColor,
+    pointSwatch,
+    pointOf,
+    getCalendarState: () => calendarState,
+    getCalendarCursor: () => calendarCursor,
+    setCalendarCursor: (date) => { calendarCursor = date; },
+    loadCalendar,
+    renderMatrix: () => { if (calendarState) renderCalendar(calendarState); },
+    isEditMode: () => editMode,
+    getPendingChanges: () => matrixChanges,
+    openShiftDialog,
+    scrollMatrixToToday,
+    monthNames,
+    weekdayNames,
+    localDateString,
+    readCache,
+    syncCache,
+    CACHE_KEY_CALENDAR,
   });
   const startEditing = (type) => {
     // Правка графика доступна должностям с возможностью `schedule_edit` —
     // сравниваем числовой уровень с порогом справочника.
     if (editMode || !can('swaps')) return;
+    if (window.NeftCalendarView?.getViewMode?.() === 'calendar') {
+      window.NeftCalendarView.setViewMode('matrix');
+    }
     editType = type;
     editMode = true;
     matrixAnchor = null; matrixExtent = null;

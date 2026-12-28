@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Iterable
 
 from sqlalchemy import text
@@ -43,6 +43,8 @@ DEFAULT_CATEGORIES = (
 )
 # Что включено в уведомлениях по умолчанию: важное для работы, без «болталки».
 DEFAULT_NOTIFY = ("schedule", "swap")
+# Категории, которые НЕ показываются в календарном представлении графика.
+EXCLUDED_CALENDAR_CATEGORIES = ("swap", "schedule")
 FALLBACK_COLOR = "#7b8794"
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -496,6 +498,53 @@ def get_for_user(engine: Engine, user_id: int, announcement_id: int) -> dict[str
     if row is None:
         return None
     return _announcement_row(row, categories)
+
+
+def list_for_calendar_period(
+    engine: Engine,
+    first_day: date,
+    last_day: date,
+    exclude_categories: tuple[str, ...] = EXCLUDED_CALENDAR_CATEGORIES,
+) -> list[dict[str, Any]]:
+    """Анонсы с заполненной датой `start_at` в диапазоне `[first_day, last_day]`."""
+    categories = category_map(engine)
+    params: dict[str, Any] = {
+        "first_day": first_day.isoformat(),
+        "last_day": last_day.isoformat(),
+    }
+    exclude_sql = ""
+    if exclude_categories:
+        placeholders = ", ".join(f":ex{index}" for index in range(len(exclude_categories)))
+        params.update({f"ex{index}": code for index, code in enumerate(exclude_categories)})
+        exclude_sql = f"AND category NOT IN ({placeholders})"
+
+    with engine.connect() as connection:
+        rows = connection.execute(text(f"""
+            SELECT id, category, title, start_at, pinned
+            FROM web_announcements
+            WHERE start_at IS NOT NULL AND TRIM(start_at) != ''
+              AND substr(start_at, 1, 10) >= :first_day
+              AND substr(start_at, 1, 10) <= :last_day
+              {exclude_sql}
+            ORDER BY start_at ASC, pinned DESC, id ASC
+        """), params).mappings().all()
+
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        meta = categories.get(row["category"]) or {}
+        start_raw = str(row["start_at"] or "").strip()
+        items.append({
+            "id": int(row["id"]),
+            "date": start_raw[:10],
+            "time": start_raw[11:16] if len(start_raw) >= 16 else "",
+            "start_at": _local_iso(start_raw),
+            "title": row["title"],
+            "category": row["category"],
+            "category_label": meta.get("label", row["category"]),
+            "color": _clean_color(meta.get("color", FALLBACK_COLOR)),
+            "pinned": bool(row["pinned"]),
+        })
+    return items
 
 
 def search_link_targets(engine: Engine, query: str | None = None, limit: int = 8) -> list[dict[str, Any]]:

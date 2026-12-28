@@ -113,6 +113,20 @@ def _read_states(engine: Engine) -> dict[str, str]:
     return {row["key"]: row["value"] for row in rows}
 
 
+def is_enabled(engine: Engine, code: str) -> bool:
+    """Проверяет, включён ли модуль глобально."""
+    module = get_module(code)
+    if module is None:
+        return False
+    default = "1" if module.get("default_enabled", True) else "0"
+    with engine.connect() as connection:
+        stored = connection.execute(
+            text("SELECT value FROM web_app_settings WHERE key = :key"),
+            {"key": _state_key(code)},
+        ).scalar_one_or_none()
+    return (stored if stored is not None else default) == "1"
+
+
 def load_modules(engine: Engine, user: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Состояние модулей для рендера навигации и панели управления.
 
