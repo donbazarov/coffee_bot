@@ -1,22 +1,27 @@
 """Пожелания сотрудников по графику смен (системные и локальные).
 
-Три таблицы SQLite (создаются идемпотентно в `initialize_schema`):
+Поддерживается множественный выбор времени смены (`shift_kinds`) и точек
+(`point_codes`):
 
 1. `user_schedule_rules` — личные ограничения сотрудника:
    - можно ли ставить утро после вечера;
    - можно ли ставить утро после пересмена;
    - максимум смен подряд (`1..7`, `NULL` — без ограничений / бесконечность).
 2. `user_weekday_wishes` — системные пожелания по дням недели (`0` = Пн .. `6` = Вс):
-   абстракция времени (`morning`, `overlap`, `evening`, `dayoff`, либо `NULL`)
-   и код точки (`work_points.code`, либо `NULL`).
+   JSON-массивы `shift_kinds` (`morning`, `overlap`, `evening`, `dayoff`) и
+   `point_codes` (коды из `work_points`). Пустые массивы — «без разницы».
 3. `user_date_wishes` — локальные переопределения на конкретные даты месяца.
-   Явная запись с `(NULL, NULL)` означает «без разницы» поверх системного
+   Явная запись с `([], [])` означает «без разницы» поверх системного
    пожелания на этот день недели.
+
+Legacy-колонки `shift_kind` и `point_code` сохранены для обратной совместимости:
+при 1 значении туда дублируется единственное значение, при 0 или ≥2 — `NULL`.
 """
 
 from __future__ import annotations
 
 import calendar as _calendar
+import json
 from datetime import date, timedelta
 from typing import Any
 
@@ -25,13 +30,14 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from bot.database.models import engine
-from bot.web import work_points
-from bot.web.calendar_service import _time_text
+from bot.web import workload_service, work_points
+from bot.web.calendar_service import _ensure_columns, _time_text
 from bot.web.deps import require_csrf, require_permission, require_user
 
 router = APIRouter(prefix="/api/schedule-wishes", tags=["schedule-wishes"])
 
-VALID_SHIFT_KINDS = ("morning", "overlap", "evening", "dayoff")
+WORK_SHIFT_KINDS = ("morning", "overlap", "evening")
+VALID_SHIFT_KINDS = (*WORK_SHIFT_KINDS, "dayoff")
 MAX_LOCAL_UPDATES = 100
 DEFAULT_RULES: dict[str, Any] = {
     "allow_morning_after_evening": True,
@@ -41,7 +47,7 @@ DEFAULT_RULES: dict[str, Any] = {
 
 
 def initialize_schema(db_engine: Engine) -> None:
-    """Создаёт таблицы системных и локальных пожеланий идемпотентно."""
+    """Создаёт таблицы системных и локальных пожеланий и докатывает колонки."""
     with db_engine.begin() as connection:
         connection.execute(text("""
             CREATE TABLE IF NOT EXISTS user_schedule_rules (
@@ -58,6 +64,8 @@ def initialize_schema(db_engine: Engine) -> None:
                 weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
                 shift_kind TEXT CHECK (shift_kind IS NULL OR shift_kind IN ('morning', 'overlap', 'evening', 'dayoff')),
                 point_code TEXT,
+                shift_kinds TEXT,
+                point_codes TEXT,
                 updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (user_id, weekday)
             )
@@ -68,18 +76,41 @@ def initialize_schema(db_engine: Engine) -> None:
                 wish_date TEXT NOT NULL,
                 shift_kind TEXT CHECK (shift_kind IS NULL OR shift_kind IN ('morning', 'overlap', 'evening', 'dayoff')),
                 point_code TEXT,
+                shift_kinds TEXT,
+                point_codes TEXT,
                 updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (user_id, wish_date)
             )
         """))
+        if db_engine.dialect.name == "sqlite":
+            _ensure_columns(connection, "user_weekday_wishes", {
+                "shift_kinds": "TEXT",
+                "point_codes": "TEXT",
+            })
+            _ensure_columns(connection, "user_date_wishes", {
+                "shift_kinds": "TEXT",
+                "point_codes": "TEXT",
+            })
         connection.execute(text("""
             CREATE INDEX IF NOT EXISTS idx_user_date_wishes_date
             ON user_date_wishes (wish_date, user_id)
         """))
 
 
-def _empty_weekdays() -> dict[str, dict[str, str | None]]:
-    return {str(day): {"shift_kind": None, "point_code": None} for day in range(7)}
+def _empty_wish() -> dict[str, list[str]]:
+    return {"shift_kinds": [], "point_codes": []}
+
+
+def _empty_weekdays() -> dict[str, dict[str, list[str]]]:
+    return {str(day): _empty_wish() for day in range(7)}
+
+
+def _default_workload() -> dict[str, int]:
+    return {
+        "min_hours": int(workload_service.DEFAULT_MIN_HOURS),
+        "opt_hours": int(workload_service.DEFAULT_OPT_HOURS),
+        "max_hours": int(workload_service.DEFAULT_MAX_HOURS),
+    }
 
 
 def _rules_from_row(row: Any | None) -> dict[str, Any]:
@@ -93,17 +124,85 @@ def _rules_from_row(row: Any | None) -> dict[str, Any]:
     }
 
 
-def _normalize_wish(db_engine: Engine, shift_kind_raw: Any, point_code_raw: Any) -> tuple[str | None, str | None]:
-    if shift_kind_raw is None or str(shift_kind_raw).strip() == "":
-        shift_kind: str | None = None
+def _parse_json_list(raw: Any, fallback: Any) -> list[str]:
+    if raw is not None and str(raw).strip() != "":
+        try:
+            parsed = json.loads(str(raw))
+            if isinstance(parsed, list):
+                return [str(v).strip() for v in parsed if v is not None and str(v).strip()]
+        except ValueError:
+            pass
+    if fallback is not None and str(fallback).strip() != "":
+        return [str(fallback).strip()]
+    return []
+
+
+def _parse_wish_row(row: Any) -> dict[str, list[str]]:
+    raw_kinds = _parse_json_list(row.get("shift_kinds"), row.get("shift_kind"))
+    if "dayoff" in raw_kinds:
+        return {"shift_kinds": ["dayoff"], "point_codes": []}
+    kinds = [k for k in WORK_SHIFT_KINDS if k in raw_kinds]
+    raw_points = _parse_json_list(row.get("point_codes"), row.get("point_code"))
+    points: list[str] = []
+    seen: set[str] = set()
+    for code in raw_points:
+        if code not in seen:
+            seen.add(code)
+            points.append(code)
+    return {"shift_kinds": kinds, "point_codes": points}
+
+
+def _normalize_wish_lists(db_engine: Engine, item: dict[str, Any]) -> tuple[list[str], list[str]]:
+    # Поддерживаем и новые списки shift_kinds/point_codes, и legacy-поля shift_kind/point_code.
+    if "shift_kinds" in item and item["shift_kinds"] is not None:
+        raw_kinds_val = item["shift_kinds"]
+        if not isinstance(raw_kinds_val, list):
+            raise ValueError("Поле shift_kinds должно быть списком")
+        raw_kinds = raw_kinds_val
+    elif "shift_kind" in item and item["shift_kind"] not in (None, ""):
+        raw_kinds = [item["shift_kind"]]
     else:
-        shift_kind = str(shift_kind_raw).strip().lower()
-        if shift_kind not in VALID_SHIFT_KINDS:
+        raw_kinds = []
+
+    cleaned_kinds: set[str] = set()
+    for raw in raw_kinds:
+        kind = str(raw or "").strip().lower()
+        if not kind:
+            continue
+        if kind not in VALID_SHIFT_KINDS:
             raise ValueError("Неизвестный тип времени смены")
-    if shift_kind == "dayoff":
-        return shift_kind, None
-    point_code = work_points.normalize_point(db_engine, point_code_raw, allow_none=True)
-    return shift_kind, point_code
+        cleaned_kinds.add(kind)
+
+    if "dayoff" in cleaned_kinds:
+        return ["dayoff"], []
+
+    shift_kinds = [k for k in WORK_SHIFT_KINDS if k in cleaned_kinds]
+
+    if "point_codes" in item and item["point_codes"] is not None:
+        raw_points_val = item["point_codes"]
+        if not isinstance(raw_points_val, list):
+            raise ValueError("Поле point_codes должно быть списком")
+        raw_points = raw_points_val
+    elif "point_code" in item and item["point_code"] not in (None, ""):
+        raw_points = [item["point_code"]]
+    else:
+        raw_points = []
+
+    point_codes: list[str] = []
+    seen_points: set[str] = set()
+    for raw in raw_points:
+        if raw is None or str(raw).strip() == "":
+            continue
+        code = work_points.normalize_point(db_engine, raw, allow_none=False)
+        if code and code not in seen_points:
+            seen_points.add(code)
+            point_codes.append(code)
+
+    return shift_kinds, point_codes
+
+
+def _legacy_single(values: list[str]) -> str | None:
+    return values[0] if len(values) == 1 else None
 
 
 def _validate_year_month(year: int, month: int) -> tuple[date, date]:
@@ -152,7 +251,7 @@ def get_system_wishes(db_engine: Engine, user_id: int) -> dict[str, Any]:
             WHERE user_id = :user_id
         """), {"user_id": user_id}).mappings().first()
         day_rows = connection.execute(text("""
-            SELECT weekday, shift_kind, point_code
+            SELECT weekday, shift_kind, point_code, shift_kinds, point_codes
             FROM user_weekday_wishes
             WHERE user_id = :user_id
         """), {"user_id": user_id}).mappings().all()
@@ -160,10 +259,7 @@ def get_system_wishes(db_engine: Engine, user_id: int) -> dict[str, Any]:
     for row in day_rows:
         wd = int(row["weekday"])
         if 0 <= wd <= 6:
-            weekdays[str(wd)] = {
-                "shift_kind": row["shift_kind"],
-                "point_code": row["point_code"],
-            }
+            weekdays[str(wd)] = _parse_wish_row(row)
     return {
         "rules": _rules_from_row(rule_row),
         "weekdays": weekdays,
@@ -181,7 +277,7 @@ def save_system_wishes(db_engine: Engine, user_id: int, payload: Any) -> dict[st
     if "rules" in payload and payload["rules"] is not None:
         next_rules = _validate_rules_payload(payload["rules"], current["rules"])
 
-    weekday_updates: list[tuple[int, str | None, str | None]] = []
+    weekday_updates: list[tuple[int, list[str], list[str]]] = []
     if "weekdays" in payload and payload["weekdays"] is not None:
         raw_weekdays = payload["weekdays"]
         if not isinstance(raw_weekdays, dict):
@@ -194,14 +290,12 @@ def save_system_wishes(db_engine: Engine, user_id: int, payload: Any) -> dict[st
             if wd < 0 or wd > 6:
                 raise ValueError("День недели должен быть числом от 0 до 6")
             if item is None:
-                weekday_updates.append((wd, None, None))
+                weekday_updates.append((wd, [], []))
                 continue
             if not isinstance(item, dict):
                 raise ValueError("Пожелание дня недели должно быть объектом")
-            shift_kind, point_code = _normalize_wish(
-                db_engine, item.get("shift_kind"), item.get("point_code")
-            )
-            weekday_updates.append((wd, shift_kind, point_code))
+            shift_kinds, point_codes = _normalize_wish_lists(db_engine, item)
+            weekday_updates.append((wd, shift_kinds, point_codes))
 
     with db_engine.begin() as connection:
         if next_rules is not None:
@@ -225,25 +319,35 @@ def save_system_wishes(db_engine: Engine, user_id: int, payload: Any) -> dict[st
                 "after_overlap": int(next_rules["allow_morning_after_overlap"]),
                 "max_consecutive": next_rules["max_consecutive_shifts"],
             })
-        for wd, shift_kind, point_code in weekday_updates:
-            if shift_kind is None and point_code is None:
+        for wd, shift_kinds, point_codes in weekday_updates:
+            if not shift_kinds and not point_codes:
                 connection.execute(text("""
                     DELETE FROM user_weekday_wishes
                     WHERE user_id = :user_id AND weekday = :weekday
                 """), {"user_id": user_id, "weekday": wd})
             else:
                 connection.execute(text("""
-                    INSERT INTO user_weekday_wishes (user_id, weekday, shift_kind, point_code, updated_at)
-                    VALUES (:user_id, :weekday, :shift_kind, :point_code, CURRENT_TIMESTAMP)
+                    INSERT INTO user_weekday_wishes (
+                        user_id, weekday, shift_kind, point_code,
+                        shift_kinds, point_codes, updated_at
+                    )
+                    VALUES (
+                        :user_id, :weekday, :shift_kind, :point_code,
+                        :shift_kinds, :point_codes, CURRENT_TIMESTAMP
+                    )
                     ON CONFLICT(user_id, weekday) DO UPDATE SET
                         shift_kind = excluded.shift_kind,
                         point_code = excluded.point_code,
+                        shift_kinds = excluded.shift_kinds,
+                        point_codes = excluded.point_codes,
                         updated_at = CURRENT_TIMESTAMP
                 """), {
                     "user_id": user_id,
                     "weekday": wd,
-                    "shift_kind": shift_kind,
-                    "point_code": point_code,
+                    "shift_kind": _legacy_single(shift_kinds),
+                    "point_code": _legacy_single(point_codes),
+                    "shift_kinds": json.dumps(shift_kinds, ensure_ascii=False),
+                    "point_codes": json.dumps(point_codes, ensure_ascii=False),
                 })
 
     return get_system_wishes(db_engine, user_id)
@@ -254,7 +358,7 @@ def get_local_wishes(db_engine: Engine, user_id: int, year: int, month: int) -> 
     system = get_system_wishes(db_engine, user_id)
     with db_engine.connect() as connection:
         rows = connection.execute(text("""
-            SELECT wish_date, shift_kind, point_code
+            SELECT wish_date, shift_kind, point_code, shift_kinds, point_codes
             FROM user_date_wishes
             WHERE user_id = :user_id
               AND wish_date >= :first_day
@@ -266,10 +370,7 @@ def get_local_wishes(db_engine: Engine, user_id: int, year: int, month: int) -> 
             "last_day": last_day.isoformat(),
         }).mappings().all()
     local = {
-        str(row["wish_date"])[:10]: {
-            "shift_kind": row["shift_kind"],
-            "point_code": row["point_code"],
-        }
+        str(row["wish_date"])[:10]: _parse_wish_row(row)
         for row in rows
     }
     return {
@@ -287,7 +388,7 @@ def save_local_wishes(db_engine: Engine, user_id: int, updates: Any) -> dict[str
     if len(updates) > MAX_LOCAL_UPDATES:
         raise ValueError(f"Превышен лимит в {MAX_LOCAL_UPDATES} дат за один запрос")
 
-    prepared: list[tuple[str, str, str | None, str | None]] = []
+    prepared: list[tuple[str, str, list[str], list[str]]] = []
     for item in updates:
         if not isinstance(item, dict):
             raise ValueError("Каждое изменение должно быть объектом")
@@ -300,15 +401,13 @@ def save_local_wishes(db_engine: Engine, user_id: int, updates: Any) -> dict[str
         if mode not in {"set", "reset"}:
             raise ValueError("Режим изменения должен быть 'set' или 'reset'")
         if mode == "reset":
-            prepared.append((wish_date, "reset", None, None))
+            prepared.append((wish_date, "reset", [], []))
             continue
-        shift_kind, point_code = _normalize_wish(
-            db_engine, item.get("shift_kind"), item.get("point_code")
-        )
-        prepared.append((wish_date, "set", shift_kind, point_code))
+        shift_kinds, point_codes = _normalize_wish_lists(db_engine, item)
+        prepared.append((wish_date, "set", shift_kinds, point_codes))
 
     with db_engine.begin() as connection:
-        for wish_date, mode, shift_kind, point_code in prepared:
+        for wish_date, mode, shift_kinds, point_codes in prepared:
             if mode == "reset":
                 connection.execute(text("""
                     DELETE FROM user_date_wishes
@@ -316,17 +415,27 @@ def save_local_wishes(db_engine: Engine, user_id: int, updates: Any) -> dict[str
                 """), {"user_id": user_id, "wish_date": wish_date})
             else:
                 connection.execute(text("""
-                    INSERT INTO user_date_wishes (user_id, wish_date, shift_kind, point_code, updated_at)
-                    VALUES (:user_id, :wish_date, :shift_kind, :point_code, CURRENT_TIMESTAMP)
+                    INSERT INTO user_date_wishes (
+                        user_id, wish_date, shift_kind, point_code,
+                        shift_kinds, point_codes, updated_at
+                    )
+                    VALUES (
+                        :user_id, :wish_date, :shift_kind, :point_code,
+                        :shift_kinds, :point_codes, CURRENT_TIMESTAMP
+                    )
                     ON CONFLICT(user_id, wish_date) DO UPDATE SET
                         shift_kind = excluded.shift_kind,
                         point_code = excluded.point_code,
+                        shift_kinds = excluded.shift_kinds,
+                        point_codes = excluded.point_codes,
                         updated_at = CURRENT_TIMESTAMP
                 """), {
                     "user_id": user_id,
                     "wish_date": wish_date,
-                    "shift_kind": shift_kind,
-                    "point_code": point_code,
+                    "shift_kind": _legacy_single(shift_kinds),
+                    "point_code": _legacy_single(point_codes),
+                    "shift_kinds": json.dumps(shift_kinds, ensure_ascii=False),
+                    "point_codes": json.dumps(point_codes, ensure_ascii=False),
                 })
 
     return {"ok": True, "updated": len(prepared)}
@@ -339,8 +448,10 @@ def get_team_wishes(db_engine: Engine, year: int, month: int) -> dict[str, Any]:
 
     with db_engine.connect() as connection:
         active_users = connection.execute(text("""
-            SELECT id FROM users WHERE is_active = 1
-        """)).scalars().all()
+            SELECT id, min_hours, opt_hours, max_hours
+            FROM users
+            WHERE is_active = 1
+        """)).mappings().all()
         rule_rows = connection.execute(text("""
             SELECT r.user_id, r.allow_morning_after_evening,
                    r.allow_morning_after_overlap, r.max_consecutive_shifts
@@ -348,12 +459,14 @@ def get_team_wishes(db_engine: Engine, year: int, month: int) -> dict[str, Any]:
             JOIN users AS u ON u.id = r.user_id AND u.is_active = 1
         """)).mappings().all()
         weekday_rows = connection.execute(text("""
-            SELECT w.user_id, w.weekday, w.shift_kind, w.point_code
+            SELECT w.user_id, w.weekday, w.shift_kind, w.point_code,
+                   w.shift_kinds, w.point_codes
             FROM user_weekday_wishes AS w
             JOIN users AS u ON u.id = w.user_id AND u.is_active = 1
         """)).mappings().all()
         date_rows = connection.execute(text("""
-            SELECT d.user_id, d.wish_date, d.shift_kind, d.point_code
+            SELECT d.user_id, d.wish_date, d.shift_kind, d.point_code,
+                   d.shift_kinds, d.point_codes
             FROM user_date_wishes AS d
             JOIN users AS u ON u.id = d.user_id AND u.is_active = 1
             WHERE d.wish_date >= :first_day AND d.wish_date <= :last_day
@@ -376,37 +489,36 @@ def get_team_wishes(db_engine: Engine, year: int, month: int) -> dict[str, Any]:
             "tail_end": tail_end.isoformat(),
         }).mappings().all()
 
-    users_map: dict[str, dict[str, Any]] = {
-        str(int(uid)): {
+    defaults = _default_workload()
+    users_map: dict[str, dict[str, Any]] = {}
+    for row in active_users:
+        users_map[str(int(row["id"]))] = {
             "rules": dict(DEFAULT_RULES),
             "weekdays": _empty_weekdays(),
             "local": {},
+            "workload": {
+                "min_hours": int(row["min_hours"]) if row["min_hours"] is not None else defaults["min_hours"],
+                "opt_hours": int(row["opt_hours"]) if row["opt_hours"] is not None else defaults["opt_hours"],
+                "max_hours": int(row["max_hours"]) if row["max_hours"] is not None else defaults["max_hours"],
+            },
         }
-        for uid in active_users
-    }
     for row in rule_rows:
         entry = users_map.setdefault(str(int(row["user_id"])), {
-            "rules": dict(DEFAULT_RULES), "weekdays": _empty_weekdays(), "local": {},
+            "rules": dict(DEFAULT_RULES), "weekdays": _empty_weekdays(), "local": {}, "workload": dict(defaults),
         })
         entry["rules"] = _rules_from_row(row)
     for row in weekday_rows:
         entry = users_map.setdefault(str(int(row["user_id"])), {
-            "rules": dict(DEFAULT_RULES), "weekdays": _empty_weekdays(), "local": {},
+            "rules": dict(DEFAULT_RULES), "weekdays": _empty_weekdays(), "local": {}, "workload": dict(defaults),
         })
         wd = int(row["weekday"])
         if 0 <= wd <= 6:
-            entry["weekdays"][str(wd)] = {
-                "shift_kind": row["shift_kind"],
-                "point_code": row["point_code"],
-            }
+            entry["weekdays"][str(wd)] = _parse_wish_row(row)
     for row in date_rows:
         entry = users_map.setdefault(str(int(row["user_id"])), {
-            "rules": dict(DEFAULT_RULES), "weekdays": _empty_weekdays(), "local": {},
+            "rules": dict(DEFAULT_RULES), "weekdays": _empty_weekdays(), "local": {}, "workload": dict(defaults),
         })
-        entry["local"][str(row["wish_date"])[:10]] = {
-            "shift_kind": row["shift_kind"],
-            "point_code": row["point_code"],
-        }
+        entry["local"][str(row["wish_date"])[:10]] = _parse_wish_row(row)
 
     prev_tail_shifts = [
         {

@@ -1887,6 +1887,13 @@ function updateEditControls() {
   if (!editMode && shiftDrag) cancelShiftDrag();
   const wishesActive = Boolean(window.NeftWishes?.isWishesMode?.());
   document.body.classList.toggle('calendar-editing', editMode);
+  document.body.classList.toggle('calendar-schedule-mode', editMode && editType === 'schedule');
+  const matrixScrollEl = matrixScroll();
+  if (matrixScrollEl) matrixScrollEl.hidden = wishesActive;
+  const zoomEl = document.querySelector('#matrix-zoom');
+  if (zoomEl) zoomEl.hidden = wishesActive;
+  const wishesCalEl = document.querySelector('#wishes-month-cal');
+  if (wishesCalEl) wishesCalEl.hidden = !wishesActive;
   const wishesEntry = document.querySelector('#edit-wishes-toggle');
   const swapsEntry = document.querySelector('#edit-swaps-toggle');
   const scheduleEntry = document.querySelector('#edit-schedule-toggle');
@@ -2007,6 +2014,7 @@ function activateShiftDrag() {
   shiftDrag.ghost.hidden = false;
   shiftDrag.sourceEl?.classList.add('is-drag-source');
   document.body.classList.add('shift-dragging');
+  applyMatrixCompatHighlight(getEffectiveShift(shiftDrag.source.employeeId, shiftDrag.source.date), shiftDrag.source);
   const status = document.querySelector('#matrix-status');
   if (status) status.textContent = 'Перенос смены: отпустите на нужной ячейке, Esc — отмена';
   if (navigator.vibrate) { try { navigator.vibrate(15); } catch (error) { /* не критично */ } }
@@ -2022,6 +2030,7 @@ function cancelShiftDrag() {
   drag.sourceEl?.classList.remove('is-drag-source');
   drag.targetEl?.classList.remove('is-drop-target');
   document.body.classList.remove('shift-dragging');
+  applyMatrixCompatHighlight(activeTemplate);
 }
 
 function updateDropTarget(x, y) {
@@ -2292,10 +2301,31 @@ function applyMatrixZoom() {
   const rows = employeeRowCount();
   const budget = scroll.clientHeight - 45;
   const fitRow = budget > 0 ? Math.floor(budget / rows) : 53;
-  const rowHeight = Math.max(30, Math.min(53, Math.floor(Math.min(dayWidth * 0.85, fitRow))));
+  const isSchedule = editMode && editType === 'schedule';
+  const rowHeight = isSchedule
+    ? Math.max(60, Math.min(72, Math.floor(dayWidth * 1.15)))
+    : Math.max(30, Math.min(53, Math.floor(Math.min(dayWidth * 0.85, fitRow))));
   scroll.style.setProperty('--day-w', `${dayWidth}px`);
   scroll.style.setProperty('--row-h', `${rowHeight}px`);
   scroll.classList.toggle('is-compact', dayWidth < MATRIX_COMPACT);
+}
+
+function applyMatrixCompatHighlight(candidate, dragSource = null) {
+  const grid = document.querySelector('#calendar-grid');
+  if (!grid) return;
+  grid.querySelectorAll('.matrix-cell.is-compat-good, .matrix-cell.is-compat-bad').forEach((cell) => {
+    cell.classList.remove('is-compat-good', 'is-compat-bad');
+  });
+  if (!editMode || editType !== 'schedule' || !candidate || !calendarState || !window.NeftWishes?.evaluateCandidateCompatibility) {
+    return;
+  }
+  const compatMap = window.NeftWishes.evaluateCandidateCompatibility(calendarState, getEffectiveShift, candidate, dragSource);
+  grid.querySelectorAll('[data-matrix-cell]').forEach((cell) => {
+    const key = `${cell.dataset.employeeId}|${cell.dataset.cellDate}`;
+    const state = compatMap.get(key);
+    if (state === 'good') cell.classList.add('is-compat-good');
+    else if (state === 'bad') cell.classList.add('is-compat-bad');
+  });
 }
 
 function setMatrixZoom(dayWidth, persist = true) {
@@ -2436,6 +2466,7 @@ function onTemplateButton(templateId) {
   if (activeTemplate && activeTemplate.id === template.id) {
     activeTemplate = null;
     renderTemplateBar();
+    applyMatrixCompatHighlight(null);
     if (status) status.textContent = 'Шаблон снят';
     return;
   }
@@ -2443,6 +2474,7 @@ function onTemplateButton(templateId) {
   // В режиме «Диапазон» с выделением — сразу заполняем выделенные ячейки.
   const filled = matrixMode === 'select' ? applyActiveTemplateToSelection() : 0;
   renderTemplateBar();
+  applyMatrixCompatHighlight(activeTemplate);
   if (status) {
     status.textContent = filled
       ? `Шаблон «${template.name}»: заполнено ячеек — ${filled}`
@@ -2681,7 +2713,7 @@ function setupChannelSettings() {
 
 function renderCalendar(data) {
   if (window.NeftWishes?.isWishesMode?.()) {
-    window.NeftWishes.renderWishesMatrix(data);
+    window.NeftWishes.renderWishesMonthCalendar(data);
     return;
   }
   const grid = document.querySelector('#calendar-grid');
@@ -2689,6 +2721,12 @@ function renderCalendar(data) {
   const showScheduleWishes = Boolean(editMode && editType === 'schedule' && window.NeftWishes);
   const violationsMap = showScheduleWishes
     ? window.NeftWishes.evaluateMonthViolations(data, getEffectiveShift)
+    : new Map();
+  const workloadsMap = showScheduleWishes && window.NeftWishes.computeEmployeeWorkloads
+    ? window.NeftWishes.computeEmployeeWorkloads(data, getEffectiveShift)
+    : new Map();
+  const compatMap = showScheduleWishes && activeTemplate && window.NeftWishes.evaluateCandidateCompatibility
+    ? window.NeftWishes.evaluateCandidateCompatibility(data, getEffectiveShift, activeTemplate)
     : new Map();
   const scrollNode = matrixScroll();
   const previousScrollLeft = scrollNode ? scrollNode.scrollLeft : 0;
@@ -2744,17 +2782,20 @@ function renderCalendar(data) {
         : '';
       const cellReasons = showScheduleWishes ? (violationsMap.get(changeKey) || []) : [];
       const violationClass = cellReasons.length ? 'has-wish-violation' : '';
+      const compatState = showScheduleWishes ? compatMap.get(changeKey) : '';
+      const compatClass = compatState === 'good' ? 'is-compat-good' : (compatState === 'bad' ? 'is-compat-bad' : '');
       const titleParts = [];
-      if (cellWish && (cellWish.shift_kind || cellWish.point_code)) {
+      if (cellWish && window.NeftWishes.hasWishContent?.(cellWish)) {
         titleParts.push(`Пожелание: ${window.NeftWishes.wishText(cellWish, false)}`);
       }
       if (cellReasons.length) titleParts.push(`Нарушения: ${cellReasons.join('; ')}`);
       const titleAttr = titleParts.length ? ` title="${escapeHtml(titleParts.join('\n'))}"` : '';
       const rowData = `data-cell-date="${cellDate}" data-employee-id="${employee.id}" ${editMode ? `data-matrix-cell data-matrix-row="${rowIndex}" data-matrix-col="${day - 1}"` : ''}`;
       const pendingClass = pending !== undefined ? 'is-pending' : '';
-      return `<td class="matrix-cell-wrap ${cellDate === today ? 'is-today' : ''}"><button type="button" class="matrix-cell ${shift ? 'has-shift' : 'is-empty'} ${pointClass} ${pendingClass} ${violationClass} ${filteredOutClass}"${shift ? pointColorStyle(shift.point) : ''}${titleAttr} ${editMode ? rowData : ''} data-cell-date="${cellDate}" data-employee-id="${employee.id}" data-shift-id="${shift?.id || ''}" aria-label="${escapeHtml(employee.name)}, ${day} ${monthNames[data.month - 1]}${shift ? `, ${shift.start}–${shift.end}, ${pointLabel(shift.point)}` : ', выходной'}">${shiftContents}${cellWishHtml}</button></td>`;
+      return `<td class="matrix-cell-wrap ${cellDate === today ? 'is-today' : ''}"><button type="button" class="matrix-cell ${shift ? 'has-shift' : 'is-empty'} ${pointClass} ${pendingClass} ${violationClass} ${compatClass} ${filteredOutClass}"${shift ? pointColorStyle(shift.point) : ''}${titleAttr} ${editMode ? rowData : ''} data-cell-date="${cellDate}" data-employee-id="${employee.id}" data-shift-id="${shift?.id || ''}" aria-label="${escapeHtml(employee.name)}, ${day} ${monthNames[data.month - 1]}${shift ? `, ${shift.start}–${shift.end}, ${pointLabel(shift.point)}` : ', выходной'}">${shiftContents}${cellWishHtml}</button></td>`;
     }).join('');
-    return `<tr><th class="matrix-employee sticky-column"><button type="button" class="matrix-employee-btn employee-link" data-open-employee="${employee.id}" data-employee-from="calendar" aria-label="Открыть страницу сотрудника ${escapeHtml(employee.name)}"><span class="matrix-avatar">${avatarMarkup(employee.id, employee.avatar_rev, employee.name)}</span><span class="matrix-employee-name" title="${escapeHtml(employee.name)}">${escapeHtml(employee.name)}</span></button></th>${cells}</tr>`;
+    const wlMarkup = showScheduleWishes ? window.NeftWishes.workloadBarMarkup(workloadsMap.get(employee.id)) : '';
+    return `<tr><th class="matrix-employee sticky-column"><button type="button" class="matrix-employee-btn employee-link" data-open-employee="${employee.id}" data-employee-from="calendar" aria-label="Открыть страницу сотрудника ${escapeHtml(employee.name)}"><span class="matrix-avatar">${avatarMarkup(employee.id, employee.avatar_rev, employee.name)}</span><span class="matrix-emp-meta"><span class="matrix-employee-name" title="${escapeHtml(employee.name)}">${escapeHtml(employee.name)}</span>${wlMarkup}</span></button></th>${cells}</tr>`;
   }).join('');
   const emptyMsg = filterActive
     ? `Нет смен на точке «${escapeHtml(pointLabel(activePoint))}» в этом месяце`
@@ -10374,7 +10415,7 @@ function setupDashboard() {
     const cell = event.target.closest('[data-cell-date]');
     if (!cell) {
       // Клик по пустому месту матрицы снимает активный шаблон.
-      if (activeTemplate) { activeTemplate = null; renderTemplateBar(); }
+      if (activeTemplate) { activeTemplate = null; renderTemplateBar(); applyMatrixCompatHighlight(null); }
       return;
     }
     if (activeTemplate) {
@@ -10407,6 +10448,7 @@ function setupDashboard() {
     if (event.key === 'Escape' && activeTemplate) {
       activeTemplate = null;
       renderTemplateBar();
+      applyMatrixCompatHighlight(null);
       const status = document.querySelector('#matrix-status');
       if (status) status.textContent = 'Шаблон снят';
     }

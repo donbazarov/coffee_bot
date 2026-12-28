@@ -14,6 +14,7 @@ alias для бейджей, полное название и цвет. Рань
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -353,14 +354,45 @@ def _active_count(connection: Any, exclude_id: int | None = None) -> int:
 
 def _rename_point_code(connection: Any, old: str, new: str, tables: set[str]) -> None:
     """Каскадно обновляет код точки во всех связанных таблицах."""
+    if old == new:
+        return
     for table, column in _POINT_COLUMNS:
-        if table not in tables or old == new:
+        if table not in tables:
             continue
         if column not in _table_columns(connection, table):
             continue
         connection.execute(text(
             f"UPDATE {table} SET {column} = :new WHERE {column} = :old"
         ), {"old": old, "new": new})
+    # JSON-массивы точек в таблицах пожеланий по графику.
+    for table, pk_col in (
+        ("user_weekday_wishes", "weekday"),
+        ("user_date_wishes", "wish_date"),
+    ):
+        if table not in tables or "point_codes" not in _table_columns(connection, table):
+            continue
+        rows = connection.execute(text(
+            f"SELECT user_id, {pk_col}, point_codes FROM {table} WHERE point_codes LIKE :needle"
+        ), {"needle": f'%"{old}"%'}).mappings().all()
+        for row in rows:
+            try:
+                codes = json.loads(str(row["point_codes"] or "[]"))
+            except ValueError:
+                continue
+            if not isinstance(codes, list) or old not in codes:
+                continue
+            updated: list[str] = []
+            for code in codes:
+                target = new if code == old else code
+                if target not in updated:
+                    updated.append(target)
+            connection.execute(text(
+                f"UPDATE {table} SET point_codes = :codes WHERE user_id = :uid AND {pk_col} = :pk"
+            ), {
+                "codes": json.dumps(updated, ensure_ascii=False),
+                "uid": row["user_id"],
+                "pk": row[pk_col],
+            })
 
 
 def create_point(engine: Engine, payload: Any) -> dict[str, Any]:

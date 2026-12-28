@@ -7,12 +7,12 @@
 from __future__ import annotations
 
 import atexit
+import json
 import os
 import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -69,8 +69,8 @@ def _seed_data() -> dict[str, int]:
                 ('de', 'Декабристов', 'ДЕ', '#e76f51', 20, 1)
         """))
         uid_barista = int(conn.execute(text("""
-            INSERT INTO users (name, display_name, iiko_id, role, avatar_rev, is_active, session_epoch)
-            VALUES ('Аня Бариста', 'Аня', 2001, 'barista', 0, 1, 0)
+            INSERT INTO users (name, display_name, iiko_id, role, avatar_rev, is_active, session_epoch, min_hours, opt_hours, max_hours)
+            VALUES ('Аня Бариста', 'Аня', 2001, 'barista', 0, 1, 0, 90, 120, 150)
         """)).lastrowid)
         conn.execute(text("INSERT OR IGNORE INTO user_roles (user_id, role_key) VALUES (:u, 'barista')"), {"u": uid_barista})
 
@@ -90,7 +90,6 @@ def _seed_data() -> dict[str, int]:
             INSERT INTO shift_types (start_time, end_time, point, name, shift_type)
             VALUES ('15:00', '23:00', 'uya', 'Вечер УЯ', 'evening')
         """)).lastrowid)
-        # Смена на границе предыдущего месяца (2026-11-30) и вне окна (2026-11-20)
         conn.execute(text("""
             INSERT INTO schedule (shift_date, iiko_id, shift_type_id, is_active)
             VALUES
@@ -103,7 +102,6 @@ def _seed_data() -> dict[str, int]:
 
 
 def test_schema_and_system_wishes(client: TestClient, ids: dict[str, int]) -> None:
-    # Идемпотентность схемы
     schedule_wishes.initialize_schema(engine)
     schedule_wishes.initialize_schema(engine)
 
@@ -117,6 +115,7 @@ def test_schema_and_system_wishes(client: TestClient, ids: dict[str, int]) -> No
         "max_consecutive_shifts": None,
     }
     assert set(data["weekdays"].keys()) == {str(i) for i in range(7)}
+    assert data["weekdays"]["0"] == {"shift_kinds": [], "point_codes": []}
 
     patch = client.patch(
         "/api/schedule-wishes/me",
@@ -128,10 +127,10 @@ def test_schema_and_system_wishes(client: TestClient, ids: dict[str, int]) -> No
                 "max_consecutive_shifts": 4,
             },
             "weekdays": {
-                "0": {"shift_kind": "morning", "point_code": None},
-                "1": {"shift_kind": "dayoff", "point_code": "uya"},  # должен обнулить point_code
-                "3": {"shift_kind": "overlap", "point_code": "de"},
-                "4": {"shift_kind": None, "point_code": "uya"},
+                "0": {"shift_kinds": ["overlap", "morning"], "point_codes": []},
+                "1": {"shift_kinds": ["morning", "dayoff"], "point_codes": ["uya"]},
+                "3": {"shift_kinds": ["overlap"], "point_codes": ["uya", "de"]},
+                "4": {"shift_kinds": [], "point_codes": ["uya"]},
             },
         },
     )
@@ -140,12 +139,13 @@ def test_schema_and_system_wishes(client: TestClient, ids: dict[str, int]) -> No
     assert saved["rules"]["allow_morning_after_evening"] is False
     assert saved["rules"]["allow_morning_after_overlap"] is False
     assert saved["rules"]["max_consecutive_shifts"] == 4
-    assert saved["weekdays"]["0"] == {"shift_kind": "morning", "point_code": None}
-    assert saved["weekdays"]["1"] == {"shift_kind": "dayoff", "point_code": None}
-    assert saved["weekdays"]["3"] == {"shift_kind": "overlap", "point_code": "de"}
-    assert saved["weekdays"]["4"] == {"shift_kind": None, "point_code": "uya"}
+    # Канонический порядок: morning, overlap, evening
+    assert saved["weekdays"]["0"] == {"shift_kinds": ["morning", "overlap"], "point_codes": []}
+    # dayoff сбрасывает все остальные времена и точки
+    assert saved["weekdays"]["1"] == {"shift_kinds": ["dayoff"], "point_codes": []}
+    assert saved["weekdays"]["3"] == {"shift_kinds": ["overlap"], "point_codes": ["uya", "de"]}
+    assert saved["weekdays"]["4"] == {"shift_kinds": [], "point_codes": ["uya"]}
 
-    # Невалидные значения -> 422
     bad_max = client.patch(
         "/api/schedule-wishes/me",
         headers=headers,
@@ -156,11 +156,10 @@ def test_schema_and_system_wishes(client: TestClient, ids: dict[str, int]) -> No
     bad_kind = client.patch(
         "/api/schedule-wishes/me",
         headers=headers,
-        json={"weekdays": {"2": {"shift_kind": "night", "point_code": None}}},
+        json={"weekdays": {"2": {"shift_kinds": ["night"], "point_codes": []}}},
     )
     assert bad_kind.status_code == 422
 
-    # Сброс max_consecutive_shifts в null (бесконечность)
     inf_patch = client.patch(
         "/api/schedule-wishes/me",
         headers=headers,
@@ -177,9 +176,9 @@ def test_local_wishes_override_and_reset(client: TestClient, ids: dict[str, int]
         headers=headers,
         json={
             "updates": [
-                {"date": "2026-12-07", "mode": "set", "shift_kind": None, "point_code": None},
-                {"date": "2026-12-08", "mode": "set", "shift_kind": "evening", "point_code": "de"},
-                {"date": "2026-12-09", "mode": "set", "shift_kind": "dayoff", "point_code": "uya"},
+                {"date": "2026-12-07", "mode": "set", "shift_kinds": [], "point_codes": []},
+                {"date": "2026-12-08", "mode": "set", "shift_kinds": ["evening", "overlap"], "point_codes": ["de", "uya"]},
+                {"date": "2026-12-09", "mode": "set", "shift_kinds": ["dayoff"], "point_codes": ["uya"]},
             ]
         },
     )
@@ -189,11 +188,10 @@ def test_local_wishes_override_and_reset(client: TestClient, ids: dict[str, int]
     fetched = client.get("/api/schedule-wishes/local?year=2026&month=12")
     assert fetched.status_code == 200, fetched.text
     local = fetched.json()["local"]
-    assert local["2026-12-07"] == {"shift_kind": None, "point_code": None}
-    assert local["2026-12-08"] == {"shift_kind": "evening", "point_code": "de"}
-    assert local["2026-12-09"] == {"shift_kind": "dayoff", "point_code": None}
+    assert local["2026-12-07"] == {"shift_kinds": [], "point_codes": []}
+    assert local["2026-12-08"] == {"shift_kinds": ["overlap", "evening"], "point_codes": ["de", "uya"]}
+    assert local["2026-12-09"] == {"shift_kinds": ["dayoff"], "point_codes": []}
 
-    # Сброс обратно к системному пожеланию
     reset = client.patch(
         "/api/schedule-wishes/local",
         headers=headers,
@@ -204,7 +202,7 @@ def test_local_wishes_override_and_reset(client: TestClient, ids: dict[str, int]
     assert "2026-12-07" not in local_after
 
 
-def test_team_wishes_permissions_and_tail(client: TestClient, ids: dict[str, int]) -> None:
+def test_team_wishes_permissions_workload_and_tail(client: TestClient, ids: dict[str, int]) -> None:
     _auth_headers(client, ids["barista"])
     forbidden = client.get("/api/schedule-wishes/team?year=2026&month=12")
     assert forbidden.status_code == 403
@@ -215,7 +213,8 @@ def test_team_wishes_permissions_and_tail(client: TestClient, ids: dict[str, int
     payload = ok.json()
     b_entry = payload["users"][str(ids["barista"])]
     assert b_entry["rules"]["allow_morning_after_evening"] is False
-    assert b_entry["weekdays"]["3"] == {"shift_kind": "overlap", "point_code": "de"}
+    assert b_entry["weekdays"]["3"] == {"shift_kinds": ["overlap"], "point_codes": ["uya", "de"]}
+    assert b_entry["workload"] == {"min_hours": 90, "opt_hours": 120, "max_hours": 150}
     assert "2026-12-08" in b_entry["local"]
 
     tail_dates = [row["date"] for row in payload["prev_tail_shifts"]]
@@ -223,21 +222,21 @@ def test_team_wishes_permissions_and_tail(client: TestClient, ids: dict[str, int
     assert "2026-11-20" not in tail_dates
 
 
-def test_work_point_rename_cascades(ids: dict[str, int]) -> None:
+def test_work_point_rename_cascades_json_arrays(ids: dict[str, int]) -> None:
     with engine.connect() as conn:
         de_id = int(conn.execute(text("SELECT id FROM work_points WHERE code = 'de'")).scalar_one())
     work_points.update_point(engine, de_id, {"code": "dek"})
     with engine.connect() as conn:
-        wd_point = conn.execute(text("""
-            SELECT point_code FROM user_weekday_wishes
+        wd_json = conn.execute(text("""
+            SELECT point_codes FROM user_weekday_wishes
             WHERE user_id = :u AND weekday = 3
         """), {"u": ids["barista"]}).scalar_one()
-        dt_point = conn.execute(text("""
-            SELECT point_code FROM user_date_wishes
+        dt_json = conn.execute(text("""
+            SELECT point_codes FROM user_date_wishes
             WHERE user_id = :u AND wish_date = '2026-12-08'
         """), {"u": ids["barista"]}).scalar_one()
-    assert wd_point == "dek"
-    assert dt_point == "dek"
+    assert json.loads(wd_json) == ["uya", "dek"]
+    assert json.loads(dt_json) == ["dek", "uya"]
 
 
 def test_html_shell() -> None:
@@ -247,10 +246,13 @@ def test_html_shell() -> None:
         'id="edit-wishes-toggle"',
         'id="matrix-wishes-tools"',
         'id="matrix-wishes-bar"',
+        'id="wishes-month-cal"',
         'id="schedule-wishes-panel"',
         'id="schedule-wishes-form"',
         'id="wishes-consecutive-slider"',
         'id="wish-cell-dialog"',
+        'id="wish-cell-kinds"',
+        'id="wish-cell-points"',
         'id="wish-warning-dialog"',
     ):
         assert marker in html, f"Не найден маркер {marker} в index.html"
@@ -262,8 +264,8 @@ def main() -> None:
         ids = _seed_data()
         test_schema_and_system_wishes(client, ids)
         test_local_wishes_override_and_reset(client, ids)
-        test_team_wishes_permissions_and_tail(client, ids)
-        test_work_point_rename_cascades(ids)
+        test_team_wishes_permissions_workload_and_tail(client, ids)
+        test_work_point_rename_cascades_json_arrays(ids)
         test_html_shell()
     print("OK: all schedule_wishes tests passed")
 

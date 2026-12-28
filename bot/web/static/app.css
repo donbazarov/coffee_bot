@@ -686,7 +686,7 @@ button.calendar-event:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .shift-matrix th, .shift-matrix td { padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .shift-matrix thead th { position: sticky; z-index: 4; top: 0; height: 45px; background: var(--surface-sunken); }
 .shift-matrix .matrix-name-header { left: 0; z-index: 6; width: 158px; min-width: 158px; padding: 0 12px; color: var(--muted); font: var(--fs-1) var(--mono); letter-spacing: .08em; text-align: left; }
-.shift-matrix .matrix-day-header { width: var(--day-w, 62px); min-width: var(--day-w, 62px); text-align: center; }
+.shift-matrix .matrix-day-header { width: var(--day-w, 62px); min-width: var(--day-w, 62px); max-width: var(--day-w, 62px); overflow: hidden; text-align: center; }
 .matrix-day-header span, .matrix-day-header strong { display: block; }
 .matrix-day-header span { margin-top: 4px; color: var(--dim); font: 8px var(--mono); }
 .matrix-day-header strong { color: var(--text); font: 500 12px var(--mono); }
@@ -695,7 +695,7 @@ button.calendar-event:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .shift-matrix tbody th.matrix-employee { position: sticky; z-index: 2; left: 0; width: 158px; min-width: 158px; height: var(--row-h, 53px); padding: 0 10px; background: var(--surface); text-align: left; }
 .matrix-employee-name { display: inline-block; max-width: 116px; overflow: hidden; color: var(--text-soft); font-size: 11px; font-weight: 500; text-overflow: ellipsis; vertical-align: middle; white-space: nowrap; }
 .matrix-avatar { display: inline-grid; width: 24px; height: 24px; margin-right: 7px; place-items: center; overflow: hidden; border: 1px solid var(--accent-line); border-radius: 50%; color: var(--accent); font: 600 10px var(--sans); vertical-align: middle; }
-.matrix-cell-wrap { width: var(--day-w, 62px); min-width: var(--day-w, 62px); height: var(--row-h, 53px); background: rgba(var(--hl), .012); }
+.matrix-cell-wrap { width: var(--day-w, 62px); min-width: var(--day-w, 62px); max-width: var(--day-w, 62px); height: var(--row-h, 53px); overflow: hidden; background: rgba(var(--hl), .012); }
 .matrix-cell-wrap.is-today { background: color-mix(in srgb, var(--mint) 5%, transparent); }
 .matrix-cell { position: relative; display: flex; width: 100%; height: 100%; min-height: calc(var(--row-h, 53px) - 1px); align-items: center; justify-content: center; gap: 3px; padding: 3px; border: 0; background: transparent; color: var(--text); touch-action: pan-x pan-y; }
 .matrix-cell.is-empty { color: var(--dim); cursor: default; }
@@ -800,7 +800,7 @@ body.shift-dragging .matrix-cell { cursor: grabbing; }
 .matrix-scroll.is-compact .matrix-shift-point { display: none; }
 .matrix-scroll:not(.is-compact) .matrix-shift-compact { display: none; }
 
-/* Пожелания сотрудников: профиль, режим пожеланий и проверка в «Расписании» */
+/* Пожелания сотрудников: профиль, полномесячный календарь и режим «Расписание» */
 .matrix-wishes-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .matrix-wishes-tools[hidden] { display: none; }
 .matrix-wishes-bar { gap: 10px 14px; }
@@ -811,26 +811,82 @@ body.shift-dragging .matrix-cell { cursor: grabbing; }
 .wishes-chip:not(.is-point-chip).is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
 .wishes-chip.is-point-chip.is-active { border-color: var(--point-color, var(--accent)); background: color-mix(in srgb, var(--point-color, var(--accent)) 28%, transparent); color: var(--text); }
 
-.matrix-cell.is-wish-cell { flex-direction: column; cursor: pointer; gap: 2px; }
-.matrix-cell.is-wish-cell.is-empty::after { content: ""; display: none; }
-.matrix-cell.is-wish-cell.is-default-wish { color: var(--dim); }
-.matrix-cell.is-wish-cell.is-system-wish { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.matrix-cell.is-wish-cell.is-system-wish.point-cell { background: color-mix(in srgb, var(--point-color, var(--muted)) 28%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--point-color, var(--muted)) 45%, transparent); }
-.matrix-cell.is-wish-cell.is-local-wish { box-shadow: inset 0 0 0 1px var(--line-strong); }
-.matrix-cell.is-wish-cell.is-dayoff-wish { background: rgba(var(--hl), .06); color: var(--muted); }
-.matrix-cell.is-wish-drop-target { z-index: 2; outline: 2px dashed var(--accent); outline-offset: -3px; background: var(--accent-soft); }
-.matrix-wish-origin { position: absolute; right: 2px; bottom: 1px; color: var(--dim); font: 8px/1 var(--mono); text-transform: uppercase; pointer-events: none; }
+/* Режим «Расписание»: вертикальная ячейка, шкала часов и совместимость */
+.calendar-schedule-mode .matrix-cell { flex-direction: column; justify-content: center; gap: 2px; padding: 3px 2px; overflow: hidden; }
+.calendar-schedule-mode .matrix-cell.is-empty::after { content: none; display: none; }
+.calendar-schedule-mode .matrix-cell.is-empty .matrix-empty-mark { opacity: .65; font-size: 9px; }
+.calendar-schedule-mode .matrix-shift-time { font-size: 9px; line-height: 1.15; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.calendar-schedule-mode .matrix-shift-point { font-size: 8px; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.calendar-schedule-mode .matrix-shift-extra { position: static; font-size: 8px; line-height: 1; }
+.calendar-schedule-mode .matrix-employee-btn { align-items: center; gap: 7px; }
+.matrix-emp-meta { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; gap: 3px; }
+.calendar-schedule-mode .matrix-employee-name { max-width: 100%; }
+.matrix-emp-workload { display: grid; gap: 2px; width: 100%; min-width: 0; }
+.matrix-emp-workload-track { position: relative; height: 4px; width: 100%; border-radius: var(--r-pill); background: rgba(var(--hl), .1); overflow: hidden; }
+.matrix-emp-workload-fill { display: block; height: 100%; border-radius: var(--r-pill); background: var(--dim); }
+.matrix-emp-workload.is-deficit .matrix-emp-workload-fill { background: var(--caution); }
+.matrix-emp-workload.is-ok .matrix-emp-workload-fill { background: var(--mint); }
+.matrix-emp-workload.is-overload .matrix-emp-workload-fill { background: var(--danger-text); }
+.matrix-emp-workload-mark { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text-soft); opacity: .45; pointer-events: none; }
+.matrix-emp-workload-mark.is-opt { opacity: .8; background: var(--text); }
+.matrix-emp-workload-text { color: var(--muted); font: 500 9px/1 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.matrix-emp-workload.is-deficit .matrix-emp-workload-text { color: var(--caution); }
+.matrix-emp-workload.is-ok .matrix-emp-workload-text { color: var(--mint); }
+.matrix-emp-workload.is-overload .matrix-emp-workload-text { color: var(--danger-text); }
 
-.matrix-cell-wish { display: block; max-width: 100%; overflow: hidden; padding: 1px 3px; border-radius: var(--r-badge); font: 500 9px/1.15 var(--mono); text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
-.matrix-cell-wish.is-on-shift { color: var(--text-soft); background: color-mix(in srgb, var(--surface-raised) 76%, transparent); }
-.matrix-cell-wish.is-on-empty { color: var(--muted); background: rgba(var(--hl), .05); }
+.matrix-cell-wish { display: block; max-width: 100%; overflow: hidden; padding: 1px 3px; border-radius: var(--r-badge); font: 500 8px/1.15 var(--mono); text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.matrix-cell-wish.is-on-shift { color: var(--text-soft); background: color-mix(in srgb, var(--surface-raised) 82%, transparent); }
+.matrix-cell-wish.is-on-empty { color: var(--muted); background: rgba(var(--hl), .06); }
 .matrix-cell.has-wish-violation { z-index: 1; box-shadow: inset 0 0 0 2px var(--danger-text) !important; background-image: linear-gradient(var(--danger-soft), var(--danger-soft)); }
 .matrix-cell.has-wish-violation .matrix-cell-wish.is-on-shift { color: var(--danger-text); }
+.matrix-cell.is-compat-good { z-index: 2; box-shadow: inset 0 0 0 2px var(--mint) !important; background-image: linear-gradient(var(--mint-soft), var(--mint-soft)); }
+.matrix-cell.is-compat-bad { z-index: 2; box-shadow: inset 0 0 0 2px var(--danger-text) !important; background-image: linear-gradient(var(--danger-soft), var(--danger-soft)); }
+
+/* Полномесячный календарь пожеланий */
+.wishes-month-cal { display: grid; gap: 6px; }
+.wishes-month-cal[hidden] { display: none; }
+.wishes-month-head { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.wishes-month-head-cell { padding: 4px 0; text-align: center; color: var(--muted); font: 500 var(--fs-1) var(--mono); letter-spacing: .06em; }
+.wishes-month-head-cell.is-weekend { color: var(--accent); }
+.wishes-month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.wishes-day-blank { min-height: 76px; border-radius: var(--r-control); background: rgba(var(--hl), .018); }
+.wishes-day-tile { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; min-height: 76px; min-width: 0; padding: 6px; border: 1px solid var(--lg-border); border-radius: var(--r-control); background: var(--lg-tile); color: var(--text); text-align: left; cursor: pointer; overflow: hidden; transition: border-color .15s ease, background-color .15s ease; }
+.wishes-day-tile:hover { border-color: var(--line-strong); }
+.wishes-day-tile.is-today { border-color: var(--mint); }
+.wishes-day-tile.is-system-wish { background: color-mix(in srgb, var(--accent) 8%, var(--lg-tile)); border-color: color-mix(in srgb, var(--accent) 34%, var(--lg-border)); }
+.wishes-day-tile.is-local-wish { border-color: var(--line-strong); }
+.wishes-day-tile.is-dayoff-wish { background: rgba(var(--hl), .05); }
+.wishes-day-tile.is-pending { box-shadow: inset 0 0 0 2px var(--accent); }
+.wishes-day-tile.is-wish-drop-target { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--accent-soft); }
+.wishes-day-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%; }
+.wishes-day-top strong { font: 600 var(--fs-2)/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
+.wishes-day-tile.is-weekend .wishes-day-top strong { color: var(--accent); }
+.wishes-day-origin { color: var(--dim); font: 500 8px/1 var(--mono); text-transform: uppercase; letter-spacing: .04em; }
+.wishes-day-origin.is-local { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.wishes-day-empty { margin-top: auto; color: var(--dim); font: 500 9px/1.15 var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wishes-day-pills { display: flex; flex-wrap: wrap; gap: 3px; align-content: flex-start; min-width: 0; }
+.wishes-day-pill { display: inline-block; max-width: 100%; padding: 2px 4px; border-radius: var(--r-badge); font: 500 9px/1.1 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wishes-day-pill.is-kind { background: rgba(var(--hl), .08); color: var(--text-soft); }
+.wishes-day-pill.is-dayoff { background: rgba(var(--hl), .1); color: var(--muted); }
+.wishes-day-pill.is-point { border-left: 2px solid var(--point-color, var(--accent)); background: color-mix(in srgb, var(--point-color, var(--muted)) 20%, transparent); color: var(--text); }
+
+/* Мультивыбор чипов в профиле и диалоге пожеланий дня */
+.wish-multi-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.wish-toggle-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--muted); font: 500 var(--fs-2) var(--sans); cursor: pointer; transition: border-color .15s ease, background-color .15s ease, color .15s ease; }
+.wish-toggle-chip:hover { color: var(--text); border-color: var(--line-strong); }
+.wish-toggle-chip.is-selected { border-color: var(--accent); background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.wish-toggle-chip.is-point.is-selected { border-color: var(--point-color, var(--accent)); background: color-mix(in srgb, var(--point-color, var(--accent)) 26%, transparent); }
+.wish-toggle-chip.is-dayoff.is-selected { border-style: dashed; border-color: var(--muted); background: rgba(var(--hl), .1); color: var(--text); }
+.wish-dialog-group { display: grid; gap: 6px; margin-bottom: var(--space-3); }
+.wish-dialog-label { color: var(--muted); font: 500 var(--fs-1) var(--mono); letter-spacing: .04em; text-transform: uppercase; }
 
 .wishes-form { display: grid; gap: var(--space-4); }
 .wishes-weekdays-list { display: grid; gap: var(--space-2); }
-.wishes-weekday-row { display: grid; grid-template-columns: 128px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--space-2); padding: 6px 10px; border: 1px solid var(--lg-border); border-radius: var(--r-tile); background: var(--lg-tile); }
-.wishes-weekday-name { color: var(--text-soft); font-size: var(--fs-2); font-weight: 500; }
+.wishes-weekday-row { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--lg-border); border-radius: var(--r-tile); background: var(--lg-tile); }
+.wishes-weekday-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wishes-weekday-name { color: var(--text); font-size: var(--fs-2); font-weight: 600; }
+.wishes-weekday-summary { color: var(--muted); font: 500 var(--fs-1) var(--mono); text-align: right; }
+.wishes-weekday-groups { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 .wishes-rules-list { display: grid; gap: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--line); }
 .wishes-check-row { display: flex; align-items: center; gap: var(--space-2); color: var(--text-soft); font-size: var(--fs-3); cursor: pointer; }
 .wishes-check-row input[type="checkbox"] { width: 18px; height: 18px; min-height: 18px; accent-color: var(--accent); cursor: pointer; flex: 0 0 auto; }
@@ -849,9 +905,12 @@ body.shift-dragging .matrix-cell { cursor: grabbing; }
 .wish-warning-more { color: var(--muted); font: var(--fs-1) var(--mono); padding: 4px 2px; }
 
 @media (max-width: 760px) {
-  .wishes-weekday-row { grid-template-columns: 1fr 1fr; gap: 6px 8px; padding: 8px 10px; }
-  .wishes-weekday-name { grid-column: 1 / -1; font-size: var(--fs-2); }
-  .wishes-weekday-row select { font-size: 16px; min-height: 44px; }
+  .wishes-month-head, .wishes-month-grid { gap: 4px; }
+  .wishes-day-blank, .wishes-day-tile { min-height: 62px; padding: 4px; }
+  .wishes-day-origin { display: none; }
+  .wishes-day-empty { font-size: 8px; }
+  .wishes-day-pill { padding: 1px 3px; font-size: 8px; }
+  .wish-toggle-chip { min-height: 40px; }
   .wishes-chip { min-height: 40px; }
 }
 
