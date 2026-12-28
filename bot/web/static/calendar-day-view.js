@@ -559,12 +559,26 @@
       const iso = toIsoDate(d);
       const isToday = iso === todayIso;
       const isWeekend = idx >= 5;
-      const { announcements, pointGroups, totalShifts } = dayItems(iso);
+      const { announcements, holidays, isNonWorking, birthdays, pointGroups, totalShifts } = dayItems(iso);
+      const hasHoliday = holidays.length > 0;
       totalWeekShifts += totalShifts;
       totalWeekAnns += announcements.length;
 
-      const annHtml = announcements.length
-        ? `<div class="daycal-week-section daycal-week-anns">${announcements.map((ann) => `
+      const weekEventItems = [
+        ...holidays.map((h) => `
+          <div class="daycal-week-holiday">
+            <div class="daycal-week-ann-meta"><span>${h.is_holiday ? 'Праздник' : 'Выходной'}</span></div>
+            <strong class="daycal-week-ann-title">${escapeHtml(h.name)}</strong>
+          </div>`),
+        ...birthdays.map((b) => `
+          <button type="button" class="daycal-week-birthday" data-open-employee="${b.employee_id}">
+            <div class="daycal-week-ann-meta">
+              <svg class="icon daycal-item-icon" aria-hidden="true"><use href="#i-spark"></use></svg>
+              <span>День рождения</span>
+            </div>
+            <strong class="daycal-week-ann-title">${escapeHtml(b.name)}</strong>
+          </button>`),
+        ...announcements.map((ann) => `
           <button type="button" class="daycal-week-ann"${styleVar(ann.color)} data-open-announcement="${ann.id}">
             <div class="daycal-week-ann-meta">
               ${announcementIcon(ann)}
@@ -572,7 +586,10 @@
               ${ann.time ? `<span class="daycal-week-time">${escapeHtml(ann.time)}</span>` : ''}
             </div>
             <strong class="daycal-week-ann-title">${escapeHtml(ann.title)}</strong>
-          </button>`).join('')}</div>`
+          </button>`),
+      ];
+      const annHtml = weekEventItems.length
+        ? `<div class="daycal-week-section daycal-week-anns">${weekEventItems.join('')}</div>`
         : '';
 
       const groupsHtml = pointGroups.map((group) => {
@@ -595,11 +612,11 @@
         </div>`;
       }).join('');
 
-      const emptyHtml = (!announcements.length && !pointGroups.length)
-        ? '<p class="daycal-empty">Смен и анонсов нет</p>'
+      const emptyHtml = (!announcements.length && !holidays.length && !birthdays.length && !pointGroups.length)
+        ? '<p class="daycal-empty">Смен и событий нет</p>'
         : '';
 
-      return `<article class="daycal-week-col${isToday ? ' is-today' : ''}${isWeekend ? ' is-weekend' : ''}" data-cal-date="${iso}">
+      return `<article class="daycal-week-col${isToday ? ' is-today' : ''}${isWeekend || isNonWorking ? ' is-weekend' : ''}${hasHoliday ? ' is-holiday' : ''}" data-cal-date="${iso}">
         <button type="button" class="daycal-week-head" data-zoom-day="${iso}" aria-label="Открыть ${d.getDate()} ${GENITIVE_MONTHS[d.getMonth()]}">
           <span class="daycal-week-dow">${SHORT_WEEKDAYS[idx]}</span>
           <strong class="daycal-week-date">${d.getDate()} ${SHORT_MONTHS[d.getMonth()]}</strong>
@@ -642,15 +659,17 @@
     ensureMonthsForDates(weekDates);
 
     const todayIso = toIsoDate(new Date());
-    const { announcements, pointGroups, totalShifts } = dayItems(iso);
+    const { announcements, holidays, isNonWorking, birthdays, pointGroups, totalShifts } = dayItems(iso);
 
     const stripHtml = weekDates.map((wd, idx) => {
       const wIso = toIsoDate(wd);
       const info = dayItems(wIso);
       const active = wIso === iso;
       const isToday = wIso === todayIso;
-      const dots = `${info.totalShifts > 0 ? '<i class="daycal-strip-dot is-shift"></i>' : ''}${info.announcements.length > 0 ? '<i class="daycal-strip-dot is-ann"></i>' : ''}`;
-      return `<button type="button" class="daycal-strip-day${active ? ' is-selected' : ''}${isToday ? ' is-today' : ''}" data-select-day="${wIso}" aria-pressed="${active}">
+      const hasEv = info.announcements.length > 0 || info.holidays.length > 0 || info.birthdays.length > 0;
+      const hasHol = info.holidays.length > 0;
+      const dots = `${info.totalShifts > 0 ? '<i class="daycal-strip-dot is-shift"></i>' : ''}${hasEv ? '<i class="daycal-strip-dot is-ann"></i>' : ''}`;
+      return `<button type="button" class="daycal-strip-day${active ? ' is-selected' : ''}${isToday ? ' is-today' : ''}${idx >= 5 || info.isNonWorking ? ' is-weekend' : ''}${hasHol ? ' is-holiday' : ''}" data-select-day="${wIso}" aria-pressed="${active}">
         <span class="daycal-strip-dow">${SHORT_WEEKDAYS[idx]}</span>
         <strong class="daycal-strip-num">${wd.getDate()}</strong>
         <span class="daycal-strip-dots" aria-hidden="true">${dots}</span>
@@ -659,23 +678,41 @@
 
     const fullDow = FULL_WEEKDAYS[weekdayIndex(d)];
     const annPart = announcements.length ? `${announcements.length} ${plural(announcements.length, 'анонс', 'анонса', 'анонсов')}` : '';
+    const bdayPart = birthdays.length ? `${birthdays.length} ${plural(birthdays.length, 'день рождения', 'дня рождения', 'дней рождения')}` : '';
+    const holPart = holidays.length ? holidays.map((h) => h.name).join(', ') : '';
     const shiftPart = `${totalShifts} ${plural(totalShifts, 'смена', 'смены', 'смен')}`;
-    const metaParts = [shiftPart, annPart, state.pointFilter !== 'all' ? safePointLabel(state.pointFilter) : ''].filter(Boolean);
+    const metaParts = [shiftPart, holPart, bdayPart, annPart, state.pointFilter !== 'all' ? safePointLabel(state.pointFilter) : ''].filter(Boolean);
 
-    const annSection = announcements.length
+    const dayEventCards = [
+      ...holidays.map((h) => `
+        <div class="daycal-day-holiday">
+          <div class="daycal-day-ann-top">
+            <span class="daycal-cat-badge is-holiday">${h.is_holiday ? 'Праздник' : 'Выходной'}</span>
+          </div>
+          <strong class="daycal-day-ann-title">${escapeHtml(h.name)}</strong>
+        </div>`),
+      ...birthdays.map((b) => `
+        <button type="button" class="daycal-day-birthday" data-open-employee="${b.employee_id}">
+          <div class="daycal-day-ann-top">
+            <span class="daycal-cat-badge is-bday"><svg class="icon" aria-hidden="true"><use href="#i-spark"></use></svg>День рождения</span>
+          </div>
+          <strong class="daycal-day-ann-title">${escapeHtml(b.name)}</strong>
+        </button>`),
+      ...announcements.map((ann) => `
+        <button type="button" class="daycal-day-ann"${styleVar(ann.color)} data-open-announcement="${ann.id}">
+          <div class="daycal-day-ann-top">
+            <span class="daycal-cat-badge"${styleVar(ann.color)}>${escapeHtml(ann.category_label || ann.category)}</span>
+            ${ann.pinned ? `<span class="daycal-day-ann-flag"><svg class="icon" aria-hidden="true"><use href="#i-pin"></use></svg>Закреплён</span>` : ''}
+            ${ann.time ? `<span class="daycal-day-ann-time">${escapeHtml(ann.time)}</span>` : ''}
+          </div>
+          <strong class="daycal-day-ann-title">${escapeHtml(ann.title)}</strong>
+        </button>`),
+    ];
+
+    const annSection = dayEventCards.length
       ? `<section class="daycal-day-section">
           <p class="eyebrow">АНОНСЫ И СОБЫТИЯ</p>
-          <div class="daycal-day-announcements">
-            ${announcements.map((ann) => `
-              <button type="button" class="daycal-day-ann"${styleVar(ann.color)} data-open-announcement="${ann.id}">
-                <div class="daycal-day-ann-top">
-                  <span class="daycal-cat-badge"${styleVar(ann.color)}>${escapeHtml(ann.category_label || ann.category)}</span>
-                  ${ann.pinned ? `<span class="daycal-day-ann-flag"><svg class="icon" aria-hidden="true"><use href="#i-pin"></use></svg>Закреплён</span>` : ''}
-                  ${ann.time ? `<span class="daycal-day-ann-time">${escapeHtml(ann.time)}</span>` : ''}
-                </div>
-                <strong class="daycal-day-ann-title">${escapeHtml(ann.title)}</strong>
-              </button>`).join('')}
-          </div>
+          <div class="daycal-day-announcements">${dayEventCards.join('')}</div>
         </section>`
       : '';
 
@@ -716,8 +753,8 @@
         </section>`
       : '';
 
-    const emptyHtml = (!announcements.length && !pointGroups.length)
-      ? `<p class="empty-state">На ${d.getDate()} ${GENITIVE_MONTHS[d.getMonth()]} смен и анонсов нет</p>`
+    const emptyHtml = (!announcements.length && !holidays.length && !birthdays.length && !pointGroups.length)
+      ? `<p class="empty-state">На ${d.getDate()} ${GENITIVE_MONTHS[d.getMonth()]} смен и событий нет</p>`
       : '';
 
     shell.innerHTML = wrapStage(`<div class="daycal-day-layout" data-cal-date="${iso}">
@@ -796,6 +833,7 @@
     if (persist) safeStorageSet(ZOOM_STORAGE, level);
     syncFab();
     if (state.viewMode === 'calendar') {
+      syncViewChrome();
       ensureMonthsForDates([state.focusedDate]);
       render();
     }
@@ -818,15 +856,16 @@
   }
 
   function syncViewChrome() {
-    const isCal = state.viewMode === 'calendar';
+    const isWishes = Boolean(window.NeftWishes?.isWishesMode?.());
+    const isCal = !isWishes && state.viewMode === 'calendar';
     const matrixScroll = document.querySelector('.matrix-scroll');
     const matrixZoom = document.querySelector('#matrix-zoom');
     const daycalShell = document.querySelector('#daycal-shell');
-    if (matrixScroll) matrixScroll.hidden = isCal;
-    if (matrixZoom) matrixZoom.hidden = isCal;
+    if (matrixScroll) matrixScroll.hidden = isCal || isWishes;
+    if (matrixZoom) matrixZoom.hidden = isCal || isWishes;
     if (daycalShell) daycalShell.hidden = !isCal;
     const status = document.querySelector('#matrix-status');
-    if (status && !bridge?.isEditMode?.()) {
+    if (status && !bridge?.isEditMode?.() && !isWishes) {
       status.textContent = isCal ? 'Свайп — смена периода · щипок — масштаб' : 'Режим просмотра';
     }
     syncFab();
@@ -1223,8 +1262,8 @@
     bridge = options || {};
     if (!configured) {
       configured = true;
-      const savedView = safeStorageGet(VIEW_STORAGE);
-      if (savedView === 'matrix' || savedView === 'calendar') state.viewMode = savedView;
+      // По умолчанию всегда открываем режим «График» (матрица).
+      state.viewMode = 'matrix';
       const savedZoom = safeStorageGet(ZOOM_STORAGE);
       if (ZOOM_LEVELS.includes(savedZoom)) state.zoom = savedZoom;
       bindEvents();

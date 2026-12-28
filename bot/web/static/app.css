@@ -871,6 +871,16 @@ body.shift-dragging .matrix-cell { cursor: grabbing; }
 .daycal-month-birthday { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; padding: 2px 5px; border: 1px solid var(--mint-line); border-radius: var(--r-badge); background: var(--mint-soft); color: var(--mint); font: 500 9px/1.15 var(--mono); text-align: left; cursor: pointer; overflow: hidden; }
 .daycal-month-birthday span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Праздники и дни рождения в режимах «Неделя» и «День» */
+.daycal-week-col.is-holiday .daycal-week-date,
+.daycal-strip-day.is-holiday .daycal-strip-num { color: var(--caution); }
+.daycal-week-holiday { display: grid; gap: 2px; padding: 6px 8px; border: 1px solid var(--caution-line); border-left: 3px solid var(--caution); border-radius: var(--r-control); background: var(--caution-soft); color: var(--caution); text-align: left; }
+.daycal-week-birthday { display: grid; gap: 2px; width: 100%; padding: 6px 8px; border: 1px solid var(--mint-line); border-left: 3px solid var(--mint); border-radius: var(--r-control); background: var(--mint-soft); color: var(--mint); text-align: left; cursor: pointer; }
+.daycal-day-holiday { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--caution-line); border-left: 3px solid var(--caution); border-radius: var(--r-tile); background: var(--caution-soft); color: var(--text); text-align: left; }
+.daycal-day-birthday { display: grid; gap: 6px; width: 100%; padding: 12px 14px; border: 1px solid var(--mint-line); border-left: 3px solid var(--mint); border-radius: var(--r-tile); background: var(--mint-soft); color: var(--text); text-align: left; cursor: pointer; }
+.daycal-cat-badge.is-holiday { background: var(--caution-soft); color: var(--caution); border: 1px solid var(--caution-line); }
+.daycal-cat-badge.is-bday { display: inline-flex; align-items: center; gap: 4px; background: var(--mint-soft); color: var(--mint); border: 1px solid var(--mint-line); }
+
 /* Строка событий (праздники, ДР, анонсы) под днями недели в режиме «Расписание» */
 .shift-matrix thead tr.matrix-events-row th { top: 45px; height: 24px; background: var(--surface-sunken); max-width: var(--day-w, 62px); overflow: hidden; vertical-align: middle; }
 .matrix-day-header.is-holiday strong { color: var(--caution); }

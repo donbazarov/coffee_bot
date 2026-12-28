@@ -1886,14 +1886,17 @@ function updateEditControls() {
   if (!editMode) activeTemplate = null;
   if (!editMode && shiftDrag) cancelShiftDrag();
   const wishesActive = Boolean(window.NeftWishes?.isWishesMode?.());
+  const calModeActive = window.NeftCalendarView?.getViewMode?.() === 'calendar';
   document.body.classList.toggle('calendar-editing', editMode);
   document.body.classList.toggle('calendar-schedule-mode', editMode && editType === 'schedule');
   const matrixScrollEl = matrixScroll();
-  if (matrixScrollEl) matrixScrollEl.hidden = wishesActive;
+  if (matrixScrollEl) matrixScrollEl.hidden = wishesActive || calModeActive;
   const zoomEl = document.querySelector('#matrix-zoom');
-  if (zoomEl) zoomEl.hidden = wishesActive;
+  if (zoomEl) zoomEl.hidden = wishesActive || calModeActive;
   const wishesCalEl = document.querySelector('#wishes-month-cal');
   if (wishesCalEl) wishesCalEl.hidden = !wishesActive;
+  const daycalShellEl = document.querySelector('#daycal-shell');
+  if (daycalShellEl) daycalShellEl.hidden = wishesActive || !calModeActive;
   const wishesEntry = document.querySelector('#edit-wishes-toggle');
   const swapsEntry = document.querySelector('#edit-swaps-toggle');
   const scheduleEntry = document.querySelector('#edit-schedule-toggle');
@@ -2828,7 +2831,7 @@ function renderCalendar(data) {
   const emptyMsg = filterActive
     ? `Нет смен на точке «${escapeHtml(pointLabel(activePoint))}» в этом месяце`
     : 'Нет активных сотрудников с iiko ID';
-  grid.innerHTML = `<thead><tr><th class="matrix-name-header sticky-column">БАРИСТА</th>${dayHeaders}</tr>${eventsHeaderRow}</thead><tbody>${bodyRows || `<tr><td class="matrix-no-employees" colspan="${data.days_in_month + 1}">${emptyMsg}</td></tr>`}</tbody>`;
+  grid.innerHTML = `<thead><tr><th class="matrix-name-header sticky-column">СОТРУДНИК</th>${dayHeaders}</tr>${eventsHeaderRow}</thead><tbody>${bodyRows || `<tr><td class="matrix-no-employees" colspan="${data.days_in_month + 1}">${emptyMsg}</td></tr>`}</tbody>`;
   const summaryNode = document.querySelector('#matrix-summary');
   if (summaryNode && window.NeftCalendarView?.getViewMode?.() !== 'calendar') {
     summaryNode.textContent = filterActive
