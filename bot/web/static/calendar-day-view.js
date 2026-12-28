@@ -391,9 +391,17 @@
 
     const announcements = (monthData?.announcements || [])
       .filter((ann) => ann && ann.date === isoDate && !EXCLUDED_CATEGORIES.has(ann.category));
+    const holidays = (monthData?.holidays || [])
+      .filter((item) => item && item.date === isoDate);
+    const isNonWorking = (monthData?.non_working_dates || []).includes(isoDate);
+    const birthdays = (monthData?.birthdays || [])
+      .filter((item) => item && item.date === isoDate);
 
     return {
       announcements,
+      holidays,
+      isNonWorking,
+      birthdays,
       pointGroups,
       totalShifts: shifts.length,
     };
@@ -457,7 +465,8 @@
       `<div class="daycal-weekday${idx >= 5 ? ' is-weekend' : ''}">${label}</div>`
     ).join('');
 
-    let totalMonthShifts = 0;
+    let totalMonthHolidays = 0;
+    let totalMonthBirthdays = 0;
     let totalMonthAnns = 0;
 
     const cellsHtml = dates.map((d) => {
@@ -466,10 +475,12 @@
       const isToday = iso === todayIso;
       const isFocused = iso === focusedIso && !isOutside;
       const isWeekend = weekdayIndex(d) >= 5;
-      const { announcements, pointGroups, totalShifts } = dayItems(iso);
+      const { announcements, holidays, isNonWorking, birthdays } = dayItems(iso);
+      const hasHoliday = holidays.length > 0;
 
       if (!isOutside) {
-        totalMonthShifts += totalShifts;
+        totalMonthHolidays += holidays.filter((h) => h.is_holiday).length;
+        totalMonthBirthdays += birthdays.length;
         totalMonthAnns += announcements.length;
       }
 
@@ -478,60 +489,40 @@
         isOutside ? 'is-outside' : '',
         isToday ? 'is-today' : '',
         isFocused ? 'is-focused' : '',
-        isWeekend ? 'is-weekend' : '',
+        isWeekend || isNonWorking ? 'is-weekend' : '',
+        hasHoliday ? 'is-holiday' : '',
       ].filter(Boolean).join(' ');
 
-      const countBadge = totalShifts > 0
-        ? `<span class="daycal-cell-count" title="Смен: ${totalShifts}">${totalShifts}</span>`
-        : '';
-
-      // Анонсы: на десктопе компактная строка, на телефоне цветные точки/пилюли.
-      let annHtml = '';
-      if (announcements.length) {
-        if (compactMobile) {
-          const dots = announcements.slice(0, 3).map((ann) => {
-            const titleText = `${ann.category_label || ann.category}${ann.time ? ` · ${ann.time}` : ''}: ${ann.title}`;
-            return `<span class="daycal-month-ann-dot"${styleVar(ann.color)} title="${escapeHtml(titleText)}"></span>`;
-          }).join('');
-          annHtml = `<div class="daycal-month-ann-dots" aria-label="Анонсов: ${announcements.length}">${dots}</div>`;
-        } else {
-          const items = announcements.slice(0, 2).map((ann) => {
-            const titleText = `${ann.category_label || ann.category}${ann.time ? ` · ${ann.time}` : ''}: ${ann.title}`;
-            return `<button type="button" class="daycal-month-ann"${styleVar(ann.color)} data-open-announcement="${ann.id}" title="${escapeHtml(titleText)}">${announcementIcon(ann)}<span>${escapeHtml(ann.title)}</span></button>`;
-          }).join('');
-          const moreAnns = announcements.length > 2 ? `<span class="daycal-month-ann-more">+${announcements.length - 2}</span>` : '';
-          annHtml = `<div class="daycal-month-anns">${items}${moreAnns}</div>`;
-        }
-      }
-
-      // Аватарки сотрудников, сгруппированные по точкам и в порядке времени начала смены.
-      let remaining = maxAvatars;
-      let shownCount = 0;
-      const groupHtmlParts = [];
-      pointGroups.forEach((group) => {
-        if (remaining <= 0) return;
-        const slice = group.shifts.slice(0, remaining);
-        if (!slice.length) return;
-        remaining -= slice.length;
-        shownCount += slice.length;
-        const ptStyle = group.color ? ` style="--point-color:${escapeHtml(group.color)}"` : '';
-        groupHtmlParts.push(
-          `<div class="daycal-avatar-group"${ptStyle} title="${escapeHtml(group.label)} (${group.shifts.length})">${slice.map((s) => renderMonthAvatar(s, group.color)).join('')}</div>`
-        );
+      const items = [];
+      holidays.forEach((h) => {
+        items.push(`<span class="daycal-month-holiday" title="${escapeHtml(h.name)}">${escapeHtml(h.name)}</span>`);
       });
-      const hiddenCount = totalShifts - shownCount;
-      const moreHtml = hiddenCount > 0 ? `<span class="daycal-avatar-more" title="Ещё сотрудников: ${hiddenCount}">+${hiddenCount}</span>` : '';
-      const avatarsHtml = groupHtmlParts.length
-        ? `<div class="daycal-avatar-groups">${groupHtmlParts.join('')}${moreHtml}</div>`
+      birthdays.forEach((b) => {
+        const bTitle = `День рождения: ${b.name}`;
+        items.push(`<button type="button" class="daycal-month-birthday" data-open-employee="${b.employee_id}" title="${escapeHtml(bTitle)}"><svg class="icon daycal-item-icon" aria-hidden="true"><use href="#i-spark"></use></svg><span>ДР: ${escapeHtml(b.name)}</span></button>`);
+      });
+      announcements.forEach((ann) => {
+        const titleText = `${ann.category_label || ann.category}${ann.time ? ` · ${ann.time}` : ''}: ${ann.title}`;
+        items.push(`<button type="button" class="daycal-month-ann"${styleVar(ann.color)} data-open-announcement="${ann.id}" title="${escapeHtml(titleText)}">${announcementIcon(ann)}<span>${escapeHtml(ann.title)}</span></button>`);
+      });
+
+      const maxVisible = compactMobile ? 2 : 3;
+      const visibleItems = items.slice(0, maxVisible);
+      const hiddenCount = items.length - visibleItems.length;
+      const moreHtml = hiddenCount > 0 ? `<span class="daycal-month-ann-more">+${hiddenCount}</span>` : '';
+      const bodyHtml = visibleItems.length
+        ? `<div class="daycal-month-anns">${visibleItems.join('')}${moreHtml}</div>`
         : '';
 
-      const ariaLabel = `${d.getDate()} ${GENITIVE_MONTHS[d.getMonth()]}, смен: ${totalShifts}${announcements.length ? `, анонсов: ${announcements.length}` : ''}`;
-      return `<article class="${dayClasses}" data-cal-date="${iso}" aria-label="${escapeHtml(ariaLabel)}">
+      const ariaParts = [`${d.getDate()} ${GENITIVE_MONTHS[d.getMonth()]}`];
+      if (hasHoliday) ariaParts.push(holidays.map((h) => h.name).join(', '));
+      if (birthdays.length) ariaParts.push(`дней рождения: ${birthdays.length}`);
+      if (announcements.length) ariaParts.push(`анонсов: ${announcements.length}`);
+      return `<article class="${dayClasses}" data-cal-date="${iso}" aria-label="${escapeHtml(ariaParts.join(', '))}">
         <button type="button" class="daycal-cell-head" data-zoom-day="${iso}" aria-label="Открыть день ${d.getDate()} ${GENITIVE_MONTHS[d.getMonth()]}">
           <span class="daycal-cell-num">${d.getDate()}</span>
-          ${countBadge}
         </button>
-        <div class="daycal-cell-body">${annHtml}${avatarsHtml}</div>
+        <div class="daycal-cell-body">${bodyHtml}</div>
       </article>`;
     }).join('');
 
@@ -542,9 +533,11 @@
 
     const summary = document.querySelector('#matrix-summary');
     if (summary) {
-      const pointSuffix = state.pointFilter !== 'all' ? ` · ${safePointLabel(state.pointFilter)}` : '';
-      const annPart = totalMonthAnns ? ` · ${totalMonthAnns} ${plural(totalMonthAnns, 'анонс', 'анонса', 'анонсов')}` : '';
-      summary.textContent = `${totalMonthShifts} ${plural(totalMonthShifts, 'смена', 'смены', 'смен')}${annPart}${pointSuffix}`;
+      const parts = [];
+      if (totalMonthAnns) parts.push(`${totalMonthAnns} ${plural(totalMonthAnns, 'анонс', 'анонса', 'анонсов')}`);
+      if (totalMonthHolidays) parts.push(`${totalMonthHolidays} ${plural(totalMonthHolidays, 'праздник', 'праздника', 'праздников')}`);
+      if (totalMonthBirthdays) parts.push(`${totalMonthBirthdays} ${plural(totalMonthBirthdays, 'день рождения', 'дня рождения', 'дней рождения')}`);
+      summary.textContent = parts.length ? parts.join(' · ') : 'Событий в месяце нет';
     }
     const title = document.querySelector('#calendar-month-title');
     if (title) title.textContent = `${monthName(month)} ${year}`;

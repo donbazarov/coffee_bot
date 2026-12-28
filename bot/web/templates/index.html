@@ -654,7 +654,7 @@
       {% if modules['calendar'].enabled %}<section class="view" id="calendar-view" hidden>
         <div class="section-heading calendar-heading">
           <div><p class="eyebrow">КОМАНДА / ГРАФИК</p><h2 id="calendar-month-title">График смен</h2></div>
-          <div class="calendar-actions"><button type="button" class="button button-quiet" id="calendar-today-btn">Сегодня</button><button type="button" class="icon-button" id="month-previous" aria-label="Предыдущий период" title="Предыдущий период"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button><button type="button" class="icon-button" id="month-next" aria-label="Следующий период" title="Следующий период"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button></div>
+          <div class="calendar-actions"><button type="button" class="icon-button" id="month-previous" aria-label="Предыдущий период" title="Предыдущий период"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button><button type="button" class="icon-button calendar-today-dot-btn" id="calendar-today-btn" aria-label="Сегодня" title="Сегодня"><span class="calendar-today-dot" aria-hidden="true"></span></button><button type="button" class="icon-button" id="month-next" aria-label="Следующий период" title="Следующий период"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button></div>
         </div>
         <div class="calendar-controls-bar">
           <div class="chip-row calendar-point-filters" id="calendar-point-filters" role="group" aria-label="Фильтр по точкам">
@@ -675,6 +675,7 @@
             <button class="button button-primary" id="edit-swaps-toggle" type="button">Замены</button>
             <button class="button button-quiet" id="edit-schedule-toggle" type="button" hidden>Расписание</button>
             <div class="matrix-wishes-tools" id="matrix-wishes-tools" hidden>
+              <button class="button button-quiet" id="wishes-open-system" type="button">Системные пожелания</button>
               <button class="button button-quiet" id="wishes-discard" type="button">Отменить</button>
               <button class="button button-primary" id="wishes-save" type="button" disabled>Сохранить пожелания</button>
             </div>
@@ -773,6 +774,18 @@
                 <button class="button button-primary" type="button" id="display-name-save">Сохранить</button>
               </span>
             </label>
+            <div class="account-personal-grid">
+              <label class="account-field">Пол <small class="field-optional">(необязательно)</small>
+                <select id="profile-gender-input">
+                  <option value="">Не указан</option>
+                  <option value="male"{% if user.gender == 'male' %} selected{% endif %}>Мужской</option>
+                  <option value="female"{% if user.gender == 'female' %} selected{% endif %}>Женский</option>
+                </select>
+              </label>
+              <label class="account-field">Дата рождения <small class="field-optional">(необязательно)</small>
+                <input type="date" id="profile-birthdate-input" value="{{ user.birth_date or '' }}">
+              </label>
+            </div>
             <p class="account-note" id="account-note" role="status"></p>
           </div>
         </section>

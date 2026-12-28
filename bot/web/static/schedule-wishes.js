@@ -649,6 +649,8 @@
     if (monthTitle) monthTitle.textContent = `${bridge.monthNames[data.month - 1]} ${data.year}`;
 
     const today = bridge.localDateString(new Date());
+    const nonWorkingSet = new Set(data.non_working_dates || []);
+    const holidayMap = new Map((data.holidays || []).map((h) => [h.date, h]));
     const headHtml = WEEKDAY_SHORT.map((wd, idx) => (
       `<div class="wishes-month-head-cell${idx >= 5 ? ' is-weekend' : ''}">${wd}</div>`
     )).join('');
@@ -664,14 +666,21 @@
       const isDayOff = wish.shift_kinds.includes('dayoff');
       const hasValue = hasWishContent(wish);
       const wdIdx = (data.first_weekday + index) % 7;
+      const holiday = holidayMap.get(dateStr) || null;
+      const isNonWorking = wdIdx >= 5 || nonWorkingSet.has(dateStr);
       const classes = [
         'wishes-day-tile',
-        wdIdx >= 5 ? 'is-weekend' : '',
+        isNonWorking ? 'is-weekend' : '',
+        holiday ? 'is-holiday' : '',
         dateStr === today ? 'is-today' : '',
         wish.source === 'local' ? 'is-local-wish' : (wish.source === 'system' ? 'is-system-wish' : 'is-default-wish'),
         isDayOff ? 'is-dayoff-wish' : '',
         wish.pending ? 'is-pending' : '',
       ].filter(Boolean).join(' ');
+
+      const holidayHtml = holiday
+        ? `<span class="wishes-day-holiday" title="${esc(holiday.name)}">${esc(holiday.name)}</span>`
+        : '';
 
       let pillsHtml = '';
       if (!hasValue) {
@@ -692,9 +701,13 @@
         ? '<span class="wishes-day-origin">проф</span>'
         : (wish.source === 'local' ? '<span class="wishes-day-origin is-local" aria-label="Локальное пожелание"></span>' : '');
       const sourceLabel = wish.source === 'local' ? 'Локальное пожелание' : (wish.source === 'system' ? 'Из профиля' : 'Без разницы');
+      const titleText = holiday
+        ? `${holiday.name} · ${sourceLabel}: ${wishText(wish, false)}`
+        : `${sourceLabel}: ${wishText(wish, false)}`;
 
-      return `<button type="button" class="${classes}" data-wish-cell data-wish-date="${dateStr}" title="${esc(sourceLabel)}: ${esc(wishText(wish, false))}" aria-label="${day} ${esc(bridge.monthNames[data.month - 1])}: ${esc(wishText(wish, false))}">
+      return `<button type="button" class="${classes}" data-wish-cell data-wish-date="${dateStr}" title="${esc(titleText)}" aria-label="${day} ${esc(bridge.monthNames[data.month - 1])}: ${esc(titleText)}">
         <span class="wishes-day-top"><strong>${day}</strong>${originBadge}</span>
+        ${holidayHtml}
         ${pillsHtml}
       </button>`;
     }).join('');
@@ -782,6 +795,13 @@
     document.querySelector('#edit-wishes-toggle')?.addEventListener('click', enterWishesMode);
     document.querySelector('#wishes-save')?.addEventListener('click', saveLocalWishes);
     document.querySelector('#wishes-discard')?.addEventListener('click', exitWishesMode);
+    document.querySelector('#wishes-open-system')?.addEventListener('click', () => {
+      if (wishesDraft.size > 0 && !window.confirm('Есть несохранённые локальные пожелания. Перейти к системным без сохранения?')) {
+        return;
+      }
+      exitWishesMode();
+      bridge?.openSystemWishes?.();
+    });
 
     const bar = document.querySelector('#matrix-wishes-bar');
     bar?.addEventListener('click', (event) => {

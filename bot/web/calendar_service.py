@@ -113,6 +113,8 @@ def initialize_calendar_schema(engine: Engine) -> None:
             _ensure_columns(connection, "users", {
                 "display_name": "TEXT",
                 "avatar_rev": "INTEGER NOT NULL DEFAULT 0",
+                "gender": "TEXT",
+                "birth_date": "TEXT",
                 # Личная почасовая нагрузка: заполняет сам бариста в профиле,
                 # право «панель управления» правит в «Команда → Доступ и роли».
                 "min_hours": "INTEGER NOT NULL DEFAULT 80",
@@ -516,6 +518,41 @@ def get_month_calendar(engine: Engine, user: dict[str, Any], year: int, month: i
             )
         except OperationalError:
             month_announcements = []
+
+    holidays: list[dict[str, Any]] = []
+    non_working_dates: list[str] = []
+    try:
+        from bot.web import workload_service as workload_module
+        holidays, non_working_dates = workload_module.get_month_holidays(engine, year, month)
+    except OperationalError:
+        holidays, non_working_dates = [], []
+
+    birthdays: list[dict[str, Any]] = []
+    try:
+        with engine.connect() as connection:
+            bday_rows = connection.execute(text("""
+                SELECT id, COALESCE(display_name, name) AS name, birth_date
+                FROM users
+                WHERE is_active = 1 AND birth_date IS NOT NULL AND birth_date != ''
+            """)).mappings().all()
+        for row in bday_rows:
+            raw_bday = str(row["birth_date"] or "").strip()[:10]
+            try:
+                parsed = date.fromisoformat(raw_bday)
+            except ValueError:
+                continue
+            if parsed.month != month:
+                continue
+            display_day = min(parsed.day, last_day.day)
+            birthdays.append({
+                "employee_id": int(row["id"]),
+                "name": row["name"],
+                "date": date(year, month, display_day).isoformat(),
+            })
+        birthdays.sort(key=lambda item: (item["date"], str(item["name"] or "").lower()))
+    except OperationalError:
+        birthdays = []
+
     return {
         "year": year,
         "month": month,
@@ -525,6 +562,9 @@ def get_month_calendar(engine: Engine, user: dict[str, Any], year: int, month: i
         "days_in_month": last_day.day,
         "shifts": shifts,
         "announcements": month_announcements,
+        "holidays": holidays,
+        "non_working_dates": non_working_dates,
+        "birthdays": birthdays,
         "employees": [
             {"id": row["id"], "name": row["name"], "iiko_id": row["iiko_id"],
              "role": row["role"], "avatar_rev": row["avatar_rev"] or 0}

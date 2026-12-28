@@ -2751,12 +2751,40 @@ function renderCalendar(data) {
       return false;
     })
     : employees;
+  const nonWorkingSet = new Set(data.non_working_dates || []);
+  const holidayByDate = new Map((data.holidays || []).map((h) => [h.date, h]));
+  const annsByDate = new Map();
+  (data.announcements || []).forEach((ann) => {
+    if (!ann || !ann.date || ann.category === 'swap' || ann.category === 'schedule') return;
+    if (!annsByDate.has(ann.date)) annsByDate.set(ann.date, []);
+    annsByDate.get(ann.date).push(ann);
+  });
+  const bdaysByDate = new Map();
+  (data.birthdays || []).forEach((b) => {
+    if (!b || !b.date) return;
+    if (!bdaysByDate.has(b.date)) bdaysByDate.set(b.date, []);
+    bdaysByDate.get(b.date).push(b);
+  });
   const dayHeaders = Array.from({ length: data.days_in_month }, (_, index) => {
     const day = index + 1;
     const date = new Date(data.year, data.month - 1, day);
+    const cellDate = `${data.year}-${String(data.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     const weekday = weekdayNames[(data.first_weekday + index) % 7];
-    return `<th class="matrix-day-header ${weekday === 'СБ' || weekday === 'ВС' ? 'is-weekend' : ''} ${localDateString(date) === today ? 'is-today' : ''}"><span>${weekday}</span><strong>${day}</strong></th>`;
+    const isHoliday = holidayByDate.has(cellDate) || nonWorkingSet.has(cellDate);
+    return `<th class="matrix-day-header ${weekday === 'СБ' || weekday === 'ВС' || isHoliday ? 'is-weekend' : ''} ${holidayByDate.has(cellDate) ? 'is-holiday' : ''} ${localDateString(date) === today ? 'is-today' : ''}"><span>${weekday}</span><strong>${day}</strong></th>`;
   }).join('');
+  const eventsHeaderRow = showScheduleWishes ? `<tr class="matrix-events-row"><th class="matrix-name-header matrix-events-label sticky-column">СОБЫТИЯ</th>${Array.from({ length: data.days_in_month }, (_, index) => {
+    const day = index + 1;
+    const cellDate = `${data.year}-${String(data.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const hol = holidayByDate.get(cellDate);
+    const anns = annsByDate.get(cellDate) || [];
+    const bdays = bdaysByDate.get(cellDate) || [];
+    const tags = [];
+    if (hol) tags.push(`<span class="matrix-event-tag is-holiday" title="${escapeHtml(hol.name)}">${escapeHtml(hol.name)}</span>`);
+    bdays.forEach((b) => tags.push(`<span class="matrix-event-tag is-bday" title="День рождения: ${escapeHtml(b.name)}">ДР</span>`));
+    anns.forEach((ann) => tags.push(`<button type="button" class="matrix-event-tag is-ann" data-open-announcement="${ann.id}" style="--ann-color:${escapeHtml(ann.color || '')}" title="${escapeHtml(ann.title)}">${escapeHtml(ann.title)}</button>`));
+    return `<th class="matrix-events-cell">${tags.length ? `<div class="matrix-event-tags">${tags.slice(0, 2).join('')}${tags.length > 2 ? `<span class="matrix-event-tag is-more">+${tags.length - 2}</span>` : ''}</div>` : ''}</th>`;
+  }).join('')}</tr>` : '';
   const bodyRows = visibleEmployees.map((employee, rowIndex) => {
     const cells = Array.from({ length: data.days_in_month }, (_, index) => {
       const day = index + 1;
@@ -2800,7 +2828,7 @@ function renderCalendar(data) {
   const emptyMsg = filterActive
     ? `Нет смен на точке «${escapeHtml(pointLabel(activePoint))}» в этом месяце`
     : 'Нет активных сотрудников с iiko ID';
-  grid.innerHTML = `<thead><tr><th class="matrix-name-header sticky-column">БАРИСТА</th>${dayHeaders}</tr></thead><tbody>${bodyRows || `<tr><td class="matrix-no-employees" colspan="${data.days_in_month + 1}">${emptyMsg}</td></tr>`}</tbody>`;
+  grid.innerHTML = `<thead><tr><th class="matrix-name-header sticky-column">БАРИСТА</th>${dayHeaders}</tr>${eventsHeaderRow}</thead><tbody>${bodyRows || `<tr><td class="matrix-no-employees" colspan="${data.days_in_month + 1}">${emptyMsg}</td></tr>`}</tbody>`;
   const summaryNode = document.querySelector('#matrix-summary');
   if (summaryNode && window.NeftCalendarView?.getViewMode?.() !== 'calendar') {
     summaryNode.textContent = filterActive
@@ -3696,6 +3724,8 @@ function refreshPointUi() {
 function setupProfile() {
   const nameInput = document.querySelector('#display-name-input');
   const nameSave = document.querySelector('#display-name-save');
+  const genderInput = document.querySelector('#profile-gender-input');
+  const birthInput = document.querySelector('#profile-birthdate-input');
   const note = document.querySelector('#account-note');
   const fileInput = document.querySelector('#avatar-input');
   const uploadButton = document.querySelector('#avatar-upload');
@@ -3710,14 +3740,24 @@ function setupProfile() {
     window.NeftCabinet?.setDisplayName(shown);
   };
 
-  nameSave.addEventListener('click', async () => {
+  const saveProfileFields = async (message = 'Профиль сохранён') => {
     setNote('');
+    const payload = { display_name: nameInput.value };
+    if (genderInput) payload.gender = genderInput.value || null;
+    if (birthInput) payload.birth_date = birthInput.value || null;
     try {
-      const result = await api('/api/profile', { method: 'PATCH', body: JSON.stringify({ display_name: nameInput.value }) });
+      const result = await api('/api/profile', { method: 'PATCH', body: JSON.stringify(payload) });
       refreshNames(result.display_name || document.body.dataset.userName || '');
-      setNote('Имя сохранено');
+      if (genderInput) genderInput.value = result.gender || '';
+      if (birthInput) birthInput.value = result.birth_date || '';
+      if ('birth_date' in payload) window.NeftCalendarView?.invalidateCache?.();
+      setNote(message);
     } catch (error) { setNote(error.message); }
-  });
+  };
+
+  nameSave.addEventListener('click', () => saveProfileFields('Профиль сохранён'));
+  genderInput?.addEventListener('change', () => saveProfileFields('Пол сохранён'));
+  birthInput?.addEventListener('change', () => saveProfileFields('Дата рождения сохранена'));
 
   uploadButton?.addEventListener('click', () => fileInput?.click());
   fileInput?.addEventListener('change', async () => {
@@ -10286,6 +10326,10 @@ function setupDashboard() {
     weekdayNames,
     localDateString,
     displayDate,
+    openSystemWishes: () => {
+      setView('profile');
+      window.NeftCabinet?.setTab?.('settings', '#schedule-wishes-panel');
+    },
   });
   window.NeftCalendarView?.setScreenActive?.(activeViewName() === 'calendar');
   const startEditing = (type) => {
@@ -10400,6 +10444,11 @@ function setupDashboard() {
     if (event.key === 'Escape' && shiftDrag) finishShiftDrag(false);
   });
   matrix?.addEventListener('click', (event) => {
+    const annTrigger = event.target.closest('[data-open-announcement]');
+    if (annTrigger) {
+      openAnnouncementCard(Number(annTrigger.dataset.openAnnouncement));
+      return;
+    }
     const employeeTrigger = event.target.closest('[data-open-employee]');
     if (employeeTrigger) {
       if (suppressCellClick) return;

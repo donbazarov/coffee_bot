@@ -239,12 +239,41 @@ def test_work_point_rename_cascades_json_arrays(ids: dict[str, int]) -> None:
     assert json.loads(dt_json) == ["dek", "uya"]
 
 
+def test_profile_and_calendar_events(client: TestClient, ids: dict[str, int]) -> None:
+    headers = _auth_headers(client, ids["barista"])
+    bad_gender = client.patch("/api/profile", headers=headers, json={"gender": "other"})
+    assert bad_gender.status_code == 422
+
+    bad_date = client.patch("/api/profile", headers=headers, json={"birth_date": "2099-01-01"})
+    assert bad_date.status_code == 422
+
+    ok = client.patch(
+        "/api/profile",
+        headers=headers,
+        json={"gender": "female", "birth_date": "1998-12-18"},
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["gender"] == "female"
+    assert ok.json()["birth_date"] == "1998-12-18"
+
+    cal = client.get("/api/calendar?year=2026&month=12")
+    assert cal.status_code == 200, cal.text
+    data = cal.json()
+    assert "holidays" in data and "non_working_dates" in data and "birthdays" in data
+    assert any(b["employee_id"] == ids["barista"] and b["date"] == "2026-12-18" for b in data["birthdays"])
+
+    cal_jan = client.get("/api/calendar?year=2026&month=1")
+    assert cal_jan.status_code == 200
+    assert any(h["date"] == "2026-01-01" and h["is_holiday"] for h in cal_jan.json()["holidays"])
+
+
 def test_html_shell() -> None:
     html = Path("bot/web/templates/index.html").read_text(encoding="utf-8")
     for marker in (
         "/static/schedule-wishes.js?v={{ static_version }}",
         'id="edit-wishes-toggle"',
         'id="matrix-wishes-tools"',
+        'id="wishes-open-system"',
         'id="matrix-wishes-bar"',
         'id="wishes-month-cal"',
         'id="schedule-wishes-panel"',
@@ -254,9 +283,13 @@ def test_html_shell() -> None:
         'id="wish-cell-kinds"',
         'id="wish-cell-points"',
         'id="wish-warning-dialog"',
+        'id="profile-gender-input"',
+        'id="profile-birthdate-input"',
+        'class="calendar-today-dot"',
     ):
         assert marker in html, f"Не найден маркер {marker} в index.html"
     assert html.index('id="edit-wishes-toggle"') < html.index('id="edit-swaps-toggle"')
+    assert html.index('id="month-previous"') < html.index('id="calendar-today-btn"') < html.index('id="month-next"')
 
 
 def main() -> None:
@@ -266,6 +299,7 @@ def main() -> None:
         test_local_wishes_override_and_reset(client, ids)
         test_team_wishes_permissions_workload_and_tail(client, ids)
         test_work_point_rename_cascades_json_arrays(ids)
+        test_profile_and_calendar_events(client, ids)
         test_html_shell()
     print("OK: all schedule_wishes tests passed")
 

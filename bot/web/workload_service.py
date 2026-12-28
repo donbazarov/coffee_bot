@@ -305,6 +305,60 @@ def get_production_calendar(engine: Engine, year: int, month: int, refresh: bool
     }
 
 
+RU_HOLIDAY_NAMES: dict[tuple[int, int], str] = {
+    (1, 1): "Новый год",
+    (1, 2): "Новогодние каникулы",
+    (1, 3): "Новогодние каникулы",
+    (1, 4): "Новогодние каникулы",
+    (1, 5): "Новогодние каникулы",
+    (1, 6): "Новогодние каникулы",
+    (1, 7): "Рождество",
+    (1, 8): "Новогодние каникулы",
+    (2, 23): "23 февраля",
+    (3, 8): "8 марта",
+    (5, 1): "1 мая",
+    (5, 9): "День Победы",
+    (6, 12): "День России",
+    (8, 30): "День РТ",
+    (11, 4): "День народного единства",
+    (11, 6): "День Конституции РТ",
+}
+
+
+def holiday_name(day: date) -> str | None:
+    """Название праздника РФ/РТ для даты, либо None."""
+    fixed = RU_HOLIDAY_NAMES.get((day.month, day.day))
+    if fixed:
+        return fixed
+    movable = RT_MOVABLE_HOLIDAYS.get(day.year, ())
+    day_iso = day.isoformat()
+    if len(movable) >= 1 and day_iso == movable[0]:
+        return "Ураза-байрам"
+    if len(movable) >= 2 and day_iso == movable[1]:
+        return "Курбан-байрам"
+    return None
+
+
+def get_month_holidays(engine: Engine, year: int, month: int) -> tuple[list[dict[str, Any]], list[str]]:
+    """Праздники и все нерабочие даты месяца по производственному календарю."""
+    cal = get_production_calendar(engine, year, month)
+    non_working_dates = [d["date"] for d in cal["days"] if not d["is_working"]]
+    holidays: list[dict[str, Any]] = []
+    for item in cal["days"]:
+        if item["is_working"]:
+            continue
+        parsed = date.fromisoformat(item["date"])
+        name = holiday_name(parsed)
+        if name is not None or int(item["weekday"]) < 5:
+            holidays.append({
+                "date": item["date"],
+                "name": name or "Выходной день",
+                "is_holiday": name is not None,
+                "is_non_working": True,
+            })
+    return holidays, non_working_dates
+
+
 # --------------------------------------------------------------------------- #
 # Шаблоны смен → средние длительности по точкам
 # --------------------------------------------------------------------------- #

@@ -853,6 +853,41 @@ body.shift-dragging .matrix-cell { cursor: grabbing; }
 .wishes-day-tile { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; min-height: 76px; min-width: 0; padding: 6px; border: 1px solid var(--lg-border); border-radius: var(--r-control); background: var(--lg-tile); color: var(--text); text-align: left; cursor: pointer; overflow: hidden; transition: border-color .15s ease, background-color .15s ease; }
 .wishes-day-tile:hover { border-color: var(--line-strong); }
 .wishes-day-tile.is-today { border-color: var(--mint); }
+.wishes-day-tile.is-holiday { border-color: color-mix(in srgb, var(--caution) 40%, var(--lg-border)); }
+.wishes-day-holiday { color: var(--caution); font: 500 8px/1.1 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Кнопка «Сегодня» — точка между стрелками */
+.calendar-today-dot-btn { display: inline-grid; place-items: center; }
+.calendar-today-dot { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); transition: transform .15s ease; }
+.calendar-today-dot-btn:hover .calendar-today-dot { transform: scale(1.25); }
+
+/* Опциональные поля профиля: пол и дата рождения */
+.account-personal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.field-optional { color: var(--dim); font-weight: 400; }
+
+/* Праздники и дни рождения в календарном виде «Месяц» */
+.daycal-cell.is-holiday .daycal-cell-num { color: var(--accent); }
+.daycal-month-holiday { display: block; max-width: 100%; padding: 2px 5px; border-radius: var(--r-badge); background: var(--caution-soft); border: 1px solid var(--caution-line); color: var(--caution); font: 500 9px/1.15 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.daycal-month-birthday { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; padding: 2px 5px; border: 1px solid var(--mint-line); border-radius: var(--r-badge); background: var(--mint-soft); color: var(--mint); font: 500 9px/1.15 var(--mono); text-align: left; cursor: pointer; overflow: hidden; }
+.daycal-month-birthday span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Строка событий (праздники, ДР, анонсы) под днями недели в режиме «Расписание» */
+.shift-matrix thead tr.matrix-events-row th { top: 45px; height: 24px; background: var(--surface-sunken); max-width: var(--day-w, 62px); overflow: hidden; vertical-align: middle; }
+.matrix-day-header.is-holiday strong { color: var(--caution); }
+.matrix-events-label { font-size: 9px !important; letter-spacing: .06em; color: var(--dim) !important; }
+.matrix-events-cell { padding: 2px !important; text-align: center; }
+.matrix-event-tags { display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 2px; max-width: 100%; overflow: hidden; }
+.matrix-event-tag { display: inline-block; max-width: 100%; min-width: 0; padding: 1px 4px; border: 0; border-radius: var(--r-badge); font: 500 8px/1.15 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.matrix-event-tag.is-holiday { background: var(--caution-soft); color: var(--caution); }
+.matrix-event-tag.is-bday { background: var(--mint-soft); color: var(--mint); }
+.matrix-event-tag.is-ann { background: color-mix(in srgb, var(--ann-color, var(--info)) 22%, transparent); color: var(--text-soft); cursor: pointer; }
+.matrix-event-tag.is-more { background: rgba(var(--hl), .08); color: var(--muted); flex: 0 0 auto; }
+
+@media (max-width: 760px) {
+  .account-personal-grid { grid-template-columns: 1fr; }
+  .account-personal-grid select,
+  .account-personal-grid input[type="date"] { font-size: 16px; min-height: 44px; }
+}
 .wishes-day-tile.is-system-wish { background: color-mix(in srgb, var(--accent) 8%, var(--lg-tile)); border-color: color-mix(in srgb, var(--accent) 34%, var(--lg-border)); }
 .wishes-day-tile.is-local-wish { border-color: var(--line-strong); }
 .wishes-day-tile.is-dayoff-wish { background: rgba(var(--hl), .05); }

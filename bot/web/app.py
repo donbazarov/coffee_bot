@@ -7,7 +7,7 @@ import re
 import tempfile
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
@@ -414,19 +414,55 @@ def delete_role(role_key: str,
 
 @app.patch("/api/profile")
 async def update_profile(request: Request, user: dict[str, Any] = Depends(require_csrf)):
-    """Отображаемое имя — видно всем (график, интерфейс, ICS)."""
+    """Отображаемое имя, опциональные пол и дата рождения."""
     payload = await _read_json_object(request)
-    if set(payload) - {"display_name"}:
+    allowed_fields = {"display_name", "gender", "birth_date"}
+    if set(payload) - allowed_fields:
         raise HTTPException(status_code=422, detail="Неизвестные поля профиля")
-    display_name = str(payload.get("display_name") or "").strip()
-    if len(display_name) > 100:
-        raise HTTPException(status_code=422, detail="Имя должно быть не длиннее 100 символов")
-    with engine.begin() as connection:
-        connection.execute(
-            text("UPDATE users SET display_name = :name, updated_at = CURRENT_TIMESTAMP WHERE id = :id"),
-            {"name": display_name or None, "id": user["id"]},
-        )
-    return {"ok": True, "display_name": display_name}
+    updates: dict[str, Any] = {}
+    if "display_name" in payload:
+        display_name = str(payload.get("display_name") or "").strip()
+        if len(display_name) > 100:
+            raise HTTPException(status_code=422, detail="Имя должно быть не длиннее 100 символов")
+        updates["display_name"] = display_name or None
+    if "gender" in payload:
+        raw_gender = payload.get("gender")
+        gender = "" if raw_gender is None else str(raw_gender).strip().lower()
+        if gender and gender not in {"male", "female"}:
+            raise HTTPException(status_code=422, detail="Некорректное значение пола")
+        updates["gender"] = gender or None
+    if "birth_date" in payload:
+        raw_birth = payload.get("birth_date")
+        birth_str = "" if raw_birth is None else str(raw_birth).strip()
+        if not birth_str:
+            updates["birth_date"] = None
+        else:
+            try:
+                parsed_birth = date.fromisoformat(birth_str)
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail="Некорректная дата рождения") from error
+            today = datetime.now(app_timezone()).date()
+            if parsed_birth.year < 1920 or parsed_birth > today:
+                raise HTTPException(status_code=422, detail="Дата рождения вне допустимого диапазона")
+            updates["birth_date"] = parsed_birth.isoformat()
+    if updates:
+        assignments = ", ".join(f"{col} = :{col}" for col in updates)
+        with engine.begin() as connection:
+            connection.execute(
+                text(f"UPDATE users SET {assignments}, updated_at = CURRENT_TIMESTAMP WHERE id = :id"),
+                {**updates, "id": user["id"]},
+            )
+    with engine.connect() as connection:
+        row = connection.execute(
+            text("SELECT display_name, gender, birth_date FROM users WHERE id = :id"),
+            {"id": user["id"]},
+        ).mappings().first()
+    return {
+        "ok": True,
+        "display_name": (row["display_name"] or "") if row else "",
+        "gender": row["gender"] if row else None,
+        "birth_date": row["birth_date"] if row else None,
+    }
 
 
 @app.get("/avatars/{user_id}.jpg")
